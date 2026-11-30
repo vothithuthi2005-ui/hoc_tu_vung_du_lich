@@ -280,6 +280,14 @@ GIAO_DIEN = """
     .che-do-1-tu .hop-tuy-chinh {
       display: none;
     }
+    .che-do-1-tu .the-tu {
+      padding: 18px 14px;
+      margin-bottom: 10px;
+    }
+    .che-do-1-tu .nhom-nut-chinh {
+      display: grid;
+      margin-bottom: 2px;
+    }
   </style>
 </head>
 <body>
