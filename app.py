@@ -260,6 +260,12 @@ GIAO_DIEN = """
       gap: 8px;
       margin-top: 10px;
     }
+    .trang-thai-am {
+      margin-top: 6px;
+      font-size: 12px;
+      color: #93c5fd;
+      min-height: 16px;
+    }
     .danh-sach-da-on {
       margin-top: 8px;
       max-height: 150px;
@@ -324,7 +330,7 @@ GIAO_DIEN = """
     </div>
 
     <div class="hang-nut-phu">
-      <button type="button" class="nut-phu" onclick="docVanBan(document.getElementById('tuAnh').innerText, 0.92)">Phát âm</button>
+      <button type="button" class="nut-phu" onclick="phatAmTest(document.getElementById('tuAnh').innerText, 0.92)">Phát âm</button>
       <form method="post" action="{{ url_for('doi_che_do_1_tu') }}" style="display:inline;">
         <button type="submit" class="nut-phu">
           {% if che_do_1_tu %}Mở đầy đủ{% else %}Gọn 1 từ (Màn hình chính){% endif %}
@@ -409,50 +415,63 @@ GIAO_DIEN = """
     let cauHoiTest = [];
     let chiSoCau = 0;
     let soCauDung = 0;
-    let amThanhDuPhong = null;
+    let audioHienTai = null;
 
-    function lamSachChuDeDoc(chu) {
+    function chuanHoaVanBanDoc(chu) {
       if (!chu) return "";
-      return chu.replace(/#\d+/g, "").replace(/\s+/g, " ").trim();
+      return String(chu).replace(/#\d+/g, "").replace(/\s+/g, " ").trim();
     }
 
-    function dungPhatAmHienTai() {
+    function capNhatTrangThaiAm(msg) {
+      const el = document.getElementById("trangThaiAmTest");
+      if (el) el.innerText = msg || "";
+    }
+
+    function dungMoiAmThanh() {
       try {
         if ("speechSynthesis" in window) {
           window.speechSynthesis.cancel();
         }
       } catch (e) {}
       try {
-        if (amThanhDuPhong) {
-          amThanhDuPhong.pause();
-          amThanhDuPhong.currentTime = 0;
+        if (audioHienTai) {
+          audioHienTai.pause();
+          audioHienTai.currentTime = 0;
         }
       } catch (e) {}
     }
 
-    function phatAudioDuPhong(noiDungDoc, tocDo) {
+    function phatBangAudio(vanBan, tocDo) {
       return new Promise((resolve) => {
         try {
-          if (amThanhDuPhong) {
-            amThanhDuPhong.pause();
+          if (audioHienTai) {
+            audioHienTai.pause();
           }
-          const lang = /[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]/i.test(noiDungDoc)
-            ? "vi"
-            : "en";
+          const laTiengViet = /[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]/i.test(vanBan);
+          const lang = laTiengViet ? "vi" : "en";
           const url =
             "https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=" +
             encodeURIComponent(lang) +
             "&q=" +
-            encodeURIComponent(noiDungDoc.slice(0, 200));
+            encodeURIComponent(vanBan.slice(0, 200));
 
           const audio = new Audio(url);
-          amThanhDuPhong = audio;
-          audio.playbackRate = typeof tocDo === "number" ? tocDo : 0.95;
-          audio.onended = () => resolve(true);
-          audio.onerror = () => resolve(false);
+          audioHienTai = audio;
+          audio.playbackRate = typeof tocDo === "number" ? tocDo : 0.92;
+          audio.onended = () => {
+            capNhatTrangThaiAm("");
+            resolve(true);
+          };
+          audio.onerror = () => {
+            capNhatTrangThaiAm("Không phát được âm thanh trên thiết bị này.");
+            resolve(false);
+          };
           const prom = audio.play();
           if (prom && typeof prom.then === "function") {
-            prom.then(() => resolve(true)).catch(() => resolve(false));
+            prom.then(() => resolve(true)).catch(() => {
+              capNhatTrangThaiAm("Hãy bật âm lượng media của điện thoại để nghe.");
+              resolve(false);
+            });
           } else {
             resolve(true);
           }
@@ -462,53 +481,58 @@ GIAO_DIEN = """
       });
     }
 
-    function docVanBan(chu, tocDo) {
-      const noiDungDoc = lamSachChuDeDoc(chu);
-      if (!noiDungDoc) return;
+    function phatAmTest(chu, tocDo, nhanPhu) {
+      const vanBan = chuanHoaVanBanDoc(chu);
+      if (!vanBan) return;
       const rate = typeof tocDo === "number" ? tocDo : 0.92;
+      const moTa = nhanPhu ? `${nhanPhu}: "${vanBan}"` : `Đang đọc: "${vanBan}"`;
 
-      dungPhatAmHienTai();
+      dungMoiAmThanh();
+      capNhatTrangThaiAm(moTa);
 
-      let daPhatSpeech = false;
+      let daBatDauSpeech = false;
       if ("speechSynthesis" in window && typeof SpeechSynthesisUtterance !== "undefined") {
         try {
-          const loiNoi = new SpeechSynthesisUtterance(noiDungDoc);
-          loiNoi.lang = "en-US";
-          loiNoi.rate = rate;
+          const utt = new SpeechSynthesisUtterance(vanBan);
+          utt.lang = "en-US";
+          utt.rate = rate;
 
           const voices = window.speechSynthesis.getVoices ? window.speechSynthesis.getVoices() : [];
-          const giongAnh = voices.find((v) => v.lang && v.lang.toLowerCase().startsWith("en"));
-          if (giongAnh) {
-            loiNoi.voice = giongAnh;
-          }
+          const giongEn = voices.find((v) => v.lang && v.lang.toLowerCase().startsWith("en"));
+          if (giongEn) utt.voice = giongEn;
 
-          loiNoi.onstart = function () {
-            daPhatSpeech = true;
+          utt.onstart = () => {
+            daBatDauSpeech = true;
+            capNhatTrangThaiAm(moTa);
           };
-          loiNoi.onerror = function () {
-            if (!daPhatSpeech) {
-              phatAudioDuPhong(noiDungDoc, rate);
+          utt.onend = () => {
+            capNhatTrangThaiAm("");
+          };
+          utt.onerror = () => {
+            if (!daBatDauSpeech) {
+              phatBangAudio(vanBan, rate);
+            } else {
+              capNhatTrangThaiAm("");
             }
           };
 
-          window.speechSynthesis.speak(loiNoi);
+          window.speechSynthesis.speak(utt);
 
-          setTimeout(function () {
-            const dangNoi =
-              window.speechSynthesis.speaking || window.speechSynthesis.pending;
-            if (!daPhatSpeech && !dangNoi) {
-              phatAudioDuPhong(noiDungDoc, rate);
+          setTimeout(() => {
+            const dangChay = window.speechSynthesis.speaking || window.speechSynthesis.pending;
+            if (!daBatDauSpeech && !dangChay) {
+              phatBangAudio(vanBan, rate);
             }
-          }, 250);
+          }, 260);
           return;
         } catch (e) {}
       }
 
-      phatAudioDuPhong(noiDungDoc, rate);
+      phatBangAudio(vanBan, rate);
     }
 
     if ("speechSynthesis" in window && typeof window.speechSynthesis.onvoiceschanged !== "undefined") {
-      window.speechSynthesis.onvoiceschanged = function () {
+      window.speechSynthesis.onvoiceschanged = () => {
         try {
           window.speechSynthesis.getVoices();
         } catch (e) {}
@@ -517,7 +541,7 @@ GIAO_DIEN = """
 
     function chamThePhatAm() {
       const el = document.getElementById("tuAnh");
-      if (el) docVanBan(el.innerText, 0.92);
+      if (el) phatAmTest(el.innerText, 0.92, "Phát âm");
     }
 
     function tronMang(arr) {
@@ -559,6 +583,8 @@ GIAO_DIEN = """
       const tieuDe = document.getElementById("tieuDeTest");
       if (!box || !tieuDe) return;
 
+      dungMoiAmThanh();
+
       if (chiSoCau >= cauHoiTest.length) {
         const tyLe = Math.round((soCauDung / cauHoiTest.length) * 100);
         tieuDe.innerText = "Kết quả bài test";
@@ -590,11 +616,12 @@ GIAO_DIEN = """
             <div style="font-size:13px; color:#fcd34d;">${q.phien_am}</div>
           </div>
           <div style="display:flex; gap:6px;">
-            <button type="button" class="nut-phu" onclick="docVanBan(${JSON.stringify(q.tu)}, 0.92)">Đọc từ</button>
-            <button type="button" class="nut-phu" onclick="docVanBan(${JSON.stringify(q.tu)}, 0.7)">Chậm</button>
+            <button type="button" class="nut-phu" onclick="phatAmTest(${JSON.stringify(q.tu)}, 0.92, 'Nghe lại từ')">Nghe từ</button>
+            <button type="button" class="nut-phu" onclick="phatAmTest(${JSON.stringify(q.tu)}, 0.7, 'Nghe chậm')">Chậm</button>
           </div>
         </div>
-        <div style="font-size:12px; color:#cbd5e1; margin-top:6px;">Chọn nghĩa tiếng Việt đúng:</div>
+        <div id="trangThaiAmTest" class="trang-thai-am">Bấm "Nghe từ" hoặc "Chậm" để nghe phát âm.</div>
+        <div style="font-size:12px; color:#cbd5e1; margin-top:4px;">Chọn nghĩa tiếng Việt đúng:</div>
         <div id="danhSachLuaChonTest">${buttonsHtml}</div>
         <div id="phanHoiTest"></div>
       `;
@@ -624,8 +651,8 @@ GIAO_DIEN = """
       const phanHoi = document.getElementById("phanHoiTest");
       if (phanHoi) {
         const nutKeTiepText = chiSoCau + 1 < cauHoiTest.length ? "Câu tiếp theo" : "Xem kết quả";
-        const nutDocViDu = q.vi_du
-          ? `<button type="button" class="nut-phu" style="width:100%; margin-top:6px;" onclick="docVanBan(${JSON.stringify(q.vi_du)}, 0.9)">Đọc câu ví dụ</button>`
+        const nutNgheViDu = q.vi_du
+          ? `<button type="button" class="nut-phu" style="width:100%; margin-top:6px;" onclick="phatAmTest(${JSON.stringify(q.vi_du)}, 0.9, 'Nghe ví dụ')">Nghe lại câu ví dụ</button>`
           : "";
 
         phanHoi.innerHTML = `
@@ -637,10 +664,10 @@ GIAO_DIEN = """
             <div><strong>Đáp án đúng:</strong> <span style="color:#6ee7b7; font-weight:700;">${dung}</span></div>
             ${q.vi_du ? `<div style="color:#cbd5e1; margin-top:4px;">Ví dụ: "${q.vi_du}"</div>` : ""}
             <div class="hang-nut-test">
-              <button type="button" class="nut-phu" onclick="docVanBan(${JSON.stringify(q.tu)}, 0.92)">Nghe lại từ</button>
-              <button type="button" class="nut-phu" onclick="docVanBan(${JSON.stringify(q.tu)}, 0.7)">Nghe chậm</button>
+              <button type="button" class="nut-phu" onclick="phatAmTest(${JSON.stringify(q.tu)}, 0.92, 'Nghe lại từ')">Nghe lại từ</button>
+              <button type="button" class="nut-phu" onclick="phatAmTest(${JSON.stringify(q.tu)}, 0.7, 'Nghe chậm')">Nghe chậm</button>
             </div>
-            ${nutDocViDu}
+            ${nutNgheViDu}
             <button type="button" class="nut-luu" onclick="chuyenCauTestTiep()">${nutKeTiepText}</button>
           </div>
         `;
@@ -648,7 +675,7 @@ GIAO_DIEN = """
     }
 
     function chuyenCauTestTiep() {
-      dungPhatAmHienTai();
+      dungMoiAmThanh();
       chiSoCau += 1;
       hienThiCauHoi();
     }
