@@ -409,34 +409,109 @@ GIAO_DIEN = """
     let cauHoiTest = [];
     let chiSoCau = 0;
     let soCauDung = 0;
+    let amThanhDuPhong = null;
 
     function lamSachChuDeDoc(chu) {
       if (!chu) return "";
-      return chu.replace(/#\d+/g, "").trim();
+      return chu.replace(/#\d+/g, "").replace(/\s+/g, " ").trim();
+    }
+
+    function dungPhatAmHienTai() {
+      try {
+        if ("speechSynthesis" in window) {
+          window.speechSynthesis.cancel();
+        }
+      } catch (e) {}
+      try {
+        if (amThanhDuPhong) {
+          amThanhDuPhong.pause();
+          amThanhDuPhong.currentTime = 0;
+        }
+      } catch (e) {}
+    }
+
+    function phatAudioDuPhong(noiDungDoc, tocDo) {
+      return new Promise((resolve) => {
+        try {
+          if (amThanhDuPhong) {
+            amThanhDuPhong.pause();
+          }
+          const lang = /[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]/i.test(noiDungDoc)
+            ? "vi"
+            : "en";
+          const url =
+            "https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=" +
+            encodeURIComponent(lang) +
+            "&q=" +
+            encodeURIComponent(noiDungDoc.slice(0, 200));
+
+          const audio = new Audio(url);
+          amThanhDuPhong = audio;
+          audio.playbackRate = typeof tocDo === "number" ? tocDo : 0.95;
+          audio.onended = () => resolve(true);
+          audio.onerror = () => resolve(false);
+          const prom = audio.play();
+          if (prom && typeof prom.then === "function") {
+            prom.then(() => resolve(true)).catch(() => resolve(false));
+          } else {
+            resolve(true);
+          }
+        } catch (e) {
+          resolve(false);
+        }
+      });
     }
 
     function docVanBan(chu, tocDo) {
       const noiDungDoc = lamSachChuDeDoc(chu);
       if (!noiDungDoc) return;
-      if (!("speechSynthesis" in window)) {
-        alert("Trình duyệt này chưa hỗ trợ đọc giọng nói. Hãy mở bằng Safari hoặc Chrome nhé.");
-        return;
+      const rate = typeof tocDo === "number" ? tocDo : 0.92;
+
+      dungPhatAmHienTai();
+
+      let daPhatSpeech = false;
+      if ("speechSynthesis" in window && typeof SpeechSynthesisUtterance !== "undefined") {
+        try {
+          const loiNoi = new SpeechSynthesisUtterance(noiDungDoc);
+          loiNoi.lang = "en-US";
+          loiNoi.rate = rate;
+
+          const voices = window.speechSynthesis.getVoices ? window.speechSynthesis.getVoices() : [];
+          const giongAnh = voices.find((v) => v.lang && v.lang.toLowerCase().startsWith("en"));
+          if (giongAnh) {
+            loiNoi.voice = giongAnh;
+          }
+
+          loiNoi.onstart = function () {
+            daPhatSpeech = true;
+          };
+          loiNoi.onerror = function () {
+            if (!daPhatSpeech) {
+              phatAudioDuPhong(noiDungDoc, rate);
+            }
+          };
+
+          window.speechSynthesis.speak(loiNoi);
+
+          setTimeout(function () {
+            const dangNoi =
+              window.speechSynthesis.speaking || window.speechSynthesis.pending;
+            if (!daPhatSpeech && !dangNoi) {
+              phatAudioDuPhong(noiDungDoc, rate);
+            }
+          }, 250);
+          return;
+        } catch (e) {}
       }
-      try {
-        window.speechSynthesis.cancel();
-        const loiNoi = new SpeechSynthesisUtterance(noiDungDoc);
-        loiNoi.lang = "en-US";
-        loiNoi.rate = typeof tocDo === "number" ? tocDo : 0.92;
-        const voices = window.speechSynthesis.getVoices();
-        const giongAnh = voices.find((v) => v.lang && v.lang.toLowerCase().startsWith("en"));
-        if (giongAnh) loiNoi.voice = giongAnh;
-        window.speechSynthesis.speak(loiNoi);
-      } catch (e) {}
+
+      phatAudioDuPhong(noiDungDoc, rate);
     }
 
     if ("speechSynthesis" in window && typeof window.speechSynthesis.onvoiceschanged !== "undefined") {
       window.speechSynthesis.onvoiceschanged = function () {
-        window.speechSynthesis.getVoices();
+        try {
+          window.speechSynthesis.getVoices();
+        } catch (e) {}
       };
     }
 
@@ -573,9 +648,7 @@ GIAO_DIEN = """
     }
 
     function chuyenCauTestTiep() {
-      if (window.speechSynthesis) {
-        try { window.speechSynthesis.cancel(); } catch (e) {}
-      }
+      dungPhatAmHienTai();
       chiSoCau += 1;
       hienThiCauHoi();
     }
