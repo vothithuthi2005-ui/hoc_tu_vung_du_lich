@@ -161,16 +161,6 @@ GIAO_DIEN = """
       cursor: pointer;
       text-decoration: none;
     }
-    .nut-test {
-      background: #4f46e5;
-      color: #ffffff;
-      border: none;
-      border-radius: 12px;
-      padding: 9px 14px;
-      font-size: 13px;
-      font-weight: 700;
-      cursor: pointer;
-    }
     .nhom-nut-chinh {
       display: grid;
       grid-template-columns: 1fr 1fr;
@@ -231,13 +221,6 @@ GIAO_DIEN = """
       font-weight: 700;
       font-size: 13px;
       cursor: pointer;
-    }
-    .khung-test {
-      background: rgba(15, 23, 42, 0.92);
-      border: 1px solid rgba(129, 140, 248, 0.45);
-      border-radius: 18px;
-      padding: 14px;
-      margin-bottom: 10px;
     }
     .lua-chon-test {
       width: 100%;
@@ -312,22 +295,6 @@ GIAO_DIEN = """
     <div class="thong-bao">{{ thong_bao }}</div>
     {% endif %}
 
-    {% if da_hoc_het_chu_de and not che_do_1_tu %}
-    <div class="khung-test">
-      <div style="font-weight:700; color:#6ee7b7; font-size:15px;">Bạn đã học hết từ trong "{{ chu_de_dang_chon }}"!</div>
-      <div style="font-size:13px; color:#cbd5e1; margin-top:6px;">Làm bài test ngay để xem mức độ ghi nhớ đến đâu nhé.</div>
-      <button type="button" class="nut-luu" onclick="batDauTest()">Làm bài test ngay</button>
-    </div>
-    {% endif %}
-
-    <div id="khuVucTest" class="khung-test" style="display:none;">
-      <div style="display:flex; justify-content:space-between; align-items:center;">
-        <strong id="tieuDeTest" style="color:#a5b4fc;">Bài test ghi nhớ</strong>
-        <button type="button" class="nut-phu" onclick="dongTest()">Đóng test</button>
-      </div>
-      <div id="noiDungCauHoi" style="margin-top:10px;"></div>
-    </div>
-
     <div class="the-tu" onclick="chamThePhatAm()">
       <div class="tu-tieng-anh" id="tuAnh">{{ tu.tu }}</div>
       <div class="phien-am">{{ tu.phien_am }}</div>
@@ -340,7 +307,6 @@ GIAO_DIEN = """
 
     <div class="hang-nut-phu">
       <button type="button" class="nut-phu" onclick="docTu()">Phát âm</button>
-      <button type="button" class="nut-test" onclick="batDauTest()">Bài test ({{ tong_tu_loc }} từ)</button>
       <form method="post" action="{{ url_for('doi_che_do_1_tu') }}" style="display:inline;">
         <button type="submit" class="nut-phu">
           {% if che_do_1_tu %}Mở đầy đủ{% else %}Gọn 1 từ (Màn hình chính){% endif %}
@@ -394,6 +360,18 @@ GIAO_DIEN = """
       </form>
     </details>
 
+    <details class="hop-tuy-chinh" id="khoiBaiTest">
+      <summary>Bài test ({{ tong_tu_loc }} từ)</summary>
+      <div style="margin-top:8px;">
+        <div id="tieuDeTest" style="font-weight:700; color:#a5b4fc; font-size:13px;">
+          Kiểm tra từ vựng trong "{{ chu_de_dang_chon }}"
+        </div>
+        <div id="noiDungCauHoi" style="margin-top:8px;">
+          <button type="button" class="nut-luu" onclick="batDauTest()">Bắt đầu bài test</button>
+        </div>
+      </div>
+    </details>
+
     <details class="hop-tuy-chinh">
       <summary>Đặt hình nền theo ý bạn</summary>
       <form method="post" action="{{ url_for('doi_anh_nen') }}" enctype="multipart/form-data">
@@ -440,6 +418,8 @@ GIAO_DIEN = """
 
     function batDauTest() {
       if (!Array.isArray(DU_LIEU_TEST) || DU_LIEU_TEST.length === 0) return;
+      const khoi = document.getElementById("khoiBaiTest");
+      if (khoi) khoi.open = true;
       cauHoiTest = tronMang(DU_LIEU_TEST).map((item) => {
         const dapAnDung = item.nghia || "";
         const nhieu = tronMang(
@@ -457,12 +437,7 @@ GIAO_DIEN = """
       });
       chiSoCau = 0;
       soCauDung = 0;
-      document.getElementById("khuVucTest").style.display = "block";
       hienThiCauHoi();
-    }
-
-    function dongTest() {
-      document.getElementById("khuVucTest").style.display = "none";
     }
 
     function hienThiCauHoi() {
@@ -472,10 +447,10 @@ GIAO_DIEN = """
         const tyLe = Math.round((soCauDung / cauHoiTest.length) * 100);
         tieuDe.innerText = "Kết quả bài test";
         box.innerHTML = `
-          <div style="font-size:16px; font-weight:700; color:#6ee7b7; margin-top:6px;">
+          <div style="font-size:15px; font-weight:700; color:#6ee7b7; margin-top:4px;">
             Đúng ${soCauDung}/${cauHoiTest.length} câu (${tyLe}%)
           </div>
-          <div style="font-size:13px; color:#cbd5e1; margin-top:6px;">
+          <div style="font-size:12px; color:#cbd5e1; margin-top:4px;">
             ${tyLe >= 80 ? "Bạn nhớ rất chắc phần từ vựng này!" : "Khá tốt, hãy ôn thêm các từ chưa chắc rồi làm lại nhé."}
           </div>
           <button type="button" class="nut-luu" onclick="batDauTest()">Làm lại bài test</button>
@@ -493,9 +468,9 @@ GIAO_DIEN = """
         .join("");
 
       box.innerHTML = `
-        <div style="font-size:20px; font-weight:800; color:#ffffff;">${q.tu}</div>
+        <div style="font-size:19px; font-weight:800; color:#ffffff;">${q.tu}</div>
         <div style="font-size:13px; color:#fcd34d; margin-bottom:6px;">${q.phien_am}</div>
-        <div style="font-size:13px; color:#cbd5e1;">Chọn nghĩa tiếng Việt đúng:</div>
+        <div style="font-size:12px; color:#cbd5e1;">Chọn nghĩa tiếng Việt đúng:</div>
         ${buttonsHtml}
       `;
     }
