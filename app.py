@@ -548,8 +548,7 @@ def _tai_tu_va_trang_thai():
     if not trang_thai.get("chu_de_dang_chon"):
         trang_thai["chu_de_dang_chon"] = "Tất cả"
 
-    if "che_do_1_tu" not in trang_thai:
-        trang_thai["che_do_1_tu"] = False
+    trang_thai["che_do_1_tu"] = bool(trang_thai.get("che_do_1_tu", False))
 
     return danh_sach_tu, trang_thai
 
@@ -688,7 +687,7 @@ def trang_chu():
                 tong_tu_loc=len(danh_sach_tu),
                 danh_sach_chu_de=_lay_danh_sach_chu_de(danh_sach_tu),
                 chu_de_dang_chon="Tất cả",
-                che_do_1_tu=False,
+                che_do_1_tu=bool(trang_thai.get("che_do_1_tu", False)),
                 danh_sach_da_nho=[],
                 da_hoc_het_chu_de=False,
                 bang_xep_hang=[],
@@ -730,6 +729,7 @@ def thao_tac():
     try:
         danh_sach_tu, trang_thai = _tai_tu_va_trang_thai()
         if danh_sach_tu:
+            giu_che_do_1_tu = bool(trang_thai.get("che_do_1_tu", False))
             chu_de_dang_chon = trang_thai.get("chu_de_dang_chon", "Tất cả")
             tu_theo_chu_de = _loc_tu_theo_chu_de(danh_sach_tu, chu_de_dang_chon)
 
@@ -763,6 +763,8 @@ def thao_tac():
             else:
                 if id_truoc is not None:
                     trang_thai["tu_hien_tai_id"] = id_truoc
+
+            trang_thai["che_do_1_tu"] = giu_che_do_1_tu
 
             try:
                 ghi_json(TEP_TU_VUNG, danh_sach_tu)
