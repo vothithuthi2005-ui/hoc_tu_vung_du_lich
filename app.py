@@ -1,5 +1,3 @@
-import base64
-from io import BytesIO
 import json
 import os
 from uuid import uuid4
@@ -23,28 +21,6 @@ TEP_TU_VUNG = os.path.join(THU_MUC_DU_LIEU, "words_travel.json")
 TEP_TRANG_THAI = os.path.join(THU_MUC_DU_LIEU, "state.json")
 THU_MUC_ANH = os.path.join("static", "uploads")
 os.makedirs(THU_MUC_ANH, exist_ok=True)
-
-LINK_RENDER_MAC_DINH = os.environ.get(
-    "APP_PUBLIC_URL",
-    "https://hoc-tu-vung-du-lich.onrender.com",
-)
-
-
-def _tao_qr_svg_data_uri(noi_dung_url):
-    try:
-        import qrcode
-        from qrcode.image.svg import SvgPathImage
-
-        qr = qrcode.QRCode(version=1, box_size=8, border=2)
-        qr.add_data(noi_dung_url)
-        qr.make(fit=True)
-        img = qr.make_image(image_factory=SvgPathImage)
-        buf = BytesIO()
-        img.save(buf)
-        svg_b64 = base64.b64encode(buf.getvalue()).decode("utf-8")
-        return f"data:image/svg+xml;base64,{svg_b64}"
-    except Exception:
-        return ""
 
 
 GIAO_DIEN = """
@@ -291,15 +267,6 @@ GIAO_DIEN = """
       color: #cbd5e1;
       line-height: 1.5;
     }
-    .anh-qr {
-      display: block;
-      margin: 10px auto 6px;
-      width: 170px;
-      height: 170px;
-      background: #ffffff;
-      padding: 8px;
-      border-radius: 12px;
-    }
     .thong-bao {
       background: rgba(16, 185, 129, 0.2);
       border: 1px solid rgba(52, 211, 153, 0.45);
@@ -416,20 +383,6 @@ GIAO_DIEN = """
         <input class="truong-nhap" type="text" name="phien_am" placeholder="Phiên âm IPA (không bắt buộc)" />
         <input class="truong-nhap" type="text" name="vi_du" placeholder="Câu ví dụ tiếng Anh (không bắt buộc)" />
         <button type="submit" class="nut-luu">Lưu từ vựng mới</button>
-      </form>
-    </details>
-
-    <details class="hop-tuy-chinh">
-      <summary>Mã QR mở trên điện thoại (Link Render)</summary>
-      <div style="margin-top:8px; font-size:12px; color:#cbd5e1; word-break:break-all;">
-        Link hiện tại: <strong>{{ link_qr }}</strong>
-      </div>
-      {% if qr_data_uri %}
-      <img class="anh-qr" src="{{ qr_data_uri }}" alt="Mã QR học từ vựng" />
-      {% endif %}
-      <form method="post" action="{{ url_for('cap_nhat_link_qr') }}">
-        <input class="truong-nhap" type="url" name="link_qr" value="{{ link_qr }}" placeholder="https://ten-app.onrender.com" required />
-        <button type="submit" class="nut-luu">Cập nhật mã QR</button>
       </form>
     </details>
 
@@ -584,9 +537,6 @@ def _tai_tu_va_trang_thai():
             da_nho_ids.append(item.get("id"))
     trang_thai["da_nho_ids"] = da_nho_ids
 
-    if not trang_thai.get("link_qr"):
-        trang_thai["link_qr"] = LINK_RENDER_MAC_DINH
-
     if not trang_thai.get("chu_de_dang_chon"):
         trang_thai["chu_de_dang_chon"] = "Tất cả"
 
@@ -690,8 +640,6 @@ def trang_chu():
         )
         da_hoc_het_chu_de = len(tu_theo_chu_de) > 0 and da_nho_trong_nhom >= len(tu_theo_chu_de)
 
-        link_qr = trang_thai.get("link_qr") or LINK_RENDER_MAC_DINH
-        qr_data_uri = _tao_qr_svg_data_uri(link_qr)
         thong_bao = trang_thai.pop("thong_bao", "")
         if thong_bao:
             try:
@@ -714,8 +662,6 @@ def trang_chu():
             da_hoc_het_chu_de=da_hoc_het_chu_de,
             bang_xep_hang=bang_xep_hang,
             hinh_nen=trang_thai.get("hinh_nen", ""),
-            link_qr=link_qr,
-            qr_data_uri=qr_data_uri,
             danh_sach_test_json=json.dumps(tu_theo_chu_de, ensure_ascii=False),
             thong_bao=thong_bao,
         )
@@ -739,8 +685,6 @@ def trang_chu():
                 da_hoc_het_chu_de=False,
                 bang_xep_hang=[],
                 hinh_nen=trang_thai.get("hinh_nen", ""),
-                link_qr=LINK_RENDER_MAC_DINH,
-                qr_data_uri=_tao_qr_svg_data_uri(LINK_RENDER_MAC_DINH),
                 danh_sach_test_json=json.dumps(danh_sach_tu, ensure_ascii=False),
                 thong_bao="",
             )
@@ -852,20 +796,6 @@ def them_tu_moi():
             ghi_json(TEP_TRANG_THAI, trang_thai)
     except Exception as err:
         print(f"[LOI THEM TU] {err}")
-    return redirect(url_for("trang_chu"))
-
-
-@app.route("/cap-nhat-qr", methods=["POST"])
-def cap_nhat_link_qr():
-    try:
-        _, trang_thai = _tai_tu_va_trang_thai()
-        link_moi = request.form.get("link_qr", "").strip()
-        if link_moi:
-            trang_thai["link_qr"] = link_moi
-            trang_thai["thong_bao"] = "Đã cập nhật mã QR theo link mới."
-            ghi_json(TEP_TRANG_THAI, trang_thai)
-    except Exception as err:
-        print(f"[LOI CAP NHAT QR] {err}")
     return redirect(url_for("trang_chu"))
 
 
