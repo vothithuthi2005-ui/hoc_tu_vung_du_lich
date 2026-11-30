@@ -324,7 +324,7 @@ GIAO_DIEN = """
     </div>
 
     <div class="hang-nut-phu">
-      <button type="button" class="nut-phu" onclick="docVanBan(document.getElementById('tuAnh').innerText)">Phát âm</button>
+      <button type="button" class="nut-phu" onclick="docVanBan(document.getElementById('tuAnh').innerText, 0.92)">Phát âm</button>
       <form method="post" action="{{ url_for('doi_che_do_1_tu') }}" style="display:inline;">
         <button type="submit" class="nut-phu">
           {% if che_do_1_tu %}Mở đầy đủ{% else %}Gọn 1 từ (Màn hình chính){% endif %}
@@ -410,19 +410,39 @@ GIAO_DIEN = """
     let chiSoCau = 0;
     let soCauDung = 0;
 
-    function docVanBan(chu) {
-      if (!chu || !("speechSynthesis" in window)) return;
+    function lamSachChuDeDoc(chu) {
+      if (!chu) return "";
+      return chu.replace(/#\d+/g, "").trim();
+    }
+
+    function docVanBan(chu, tocDo) {
+      const noiDungDoc = lamSachChuDeDoc(chu);
+      if (!noiDungDoc) return;
+      if (!("speechSynthesis" in window)) {
+        alert("Trình duyệt này chưa hỗ trợ đọc giọng nói. Hãy mở bằng Safari hoặc Chrome nhé.");
+        return;
+      }
       try {
         window.speechSynthesis.cancel();
-        const loiNoi = new SpeechSynthesisUtterance(chu);
+        const loiNoi = new SpeechSynthesisUtterance(noiDungDoc);
         loiNoi.lang = "en-US";
+        loiNoi.rate = typeof tocDo === "number" ? tocDo : 0.92;
+        const voices = window.speechSynthesis.getVoices();
+        const giongAnh = voices.find((v) => v.lang && v.lang.toLowerCase().startsWith("en"));
+        if (giongAnh) loiNoi.voice = giongAnh;
         window.speechSynthesis.speak(loiNoi);
       } catch (e) {}
     }
 
+    if ("speechSynthesis" in window && typeof window.speechSynthesis.onvoiceschanged !== "undefined") {
+      window.speechSynthesis.onvoiceschanged = function () {
+        window.speechSynthesis.getVoices();
+      };
+    }
+
     function chamThePhatAm() {
       const el = document.getElementById("tuAnh");
-      if (el) docVanBan(el.innerText);
+      if (el) docVanBan(el.innerText, 0.92);
     }
 
     function tronMang(arr) {
@@ -494,13 +514,15 @@ GIAO_DIEN = """
             <div style="font-size:20px; font-weight:800; color:#ffffff;">${q.tu}</div>
             <div style="font-size:13px; color:#fcd34d;">${q.phien_am}</div>
           </div>
-          <button type="button" class="nut-phu" onclick="docVanBan(${JSON.stringify(q.tu)})">Đọc từ</button>
+          <div style="display:flex; gap:6px;">
+            <button type="button" class="nut-phu" onclick="docVanBan(${JSON.stringify(q.tu)}, 0.92)">Đọc từ</button>
+            <button type="button" class="nut-phu" onclick="docVanBan(${JSON.stringify(q.tu)}, 0.7)">Chậm</button>
+          </div>
         </div>
         <div style="font-size:12px; color:#cbd5e1; margin-top:6px;">Chọn nghĩa tiếng Việt đúng:</div>
         <div id="danhSachLuaChonTest">${buttonsHtml}</div>
         <div id="phanHoiTest"></div>
       `;
-      docVanBan(q.tu);
     }
 
     function chonDapAn(optIdx) {
@@ -524,11 +546,13 @@ GIAO_DIEN = """
         tatCa[optIdx].classList.add("sai");
       }
 
-      docVanBan(q.tu);
-
       const phanHoi = document.getElementById("phanHoiTest");
       if (phanHoi) {
         const nutKeTiepText = chiSoCau + 1 < cauHoiTest.length ? "Câu tiếp theo" : "Xem kết quả";
+        const nutDocViDu = q.vi_du
+          ? `<button type="button" class="nut-phu" style="width:100%; margin-top:6px;" onclick="docVanBan(${JSON.stringify(q.vi_du)}, 0.9)">Đọc câu ví dụ</button>`
+          : "";
+
         phanHoi.innerHTML = `
           <div class="hop-dap-an-test">
             <div style="font-weight:700; color:${laDung ? "#6ee7b7" : "#fca5a5"};">
@@ -538,15 +562,20 @@ GIAO_DIEN = """
             <div><strong>Đáp án đúng:</strong> <span style="color:#6ee7b7; font-weight:700;">${dung}</span></div>
             ${q.vi_du ? `<div style="color:#cbd5e1; margin-top:4px;">Ví dụ: "${q.vi_du}"</div>` : ""}
             <div class="hang-nut-test">
-              <button type="button" class="nut-phu" onclick="docVanBan(${JSON.stringify(q.tu)})">Đọc lại từ</button>
-              <button type="button" class="nut-luu" style="margin-top:0;" onclick="chuyenCauTestTiep()">${nutKeTiepText}</button>
+              <button type="button" class="nut-phu" onclick="docVanBan(${JSON.stringify(q.tu)}, 0.92)">Nghe lại từ</button>
+              <button type="button" class="nut-phu" onclick="docVanBan(${JSON.stringify(q.tu)}, 0.7)">Nghe chậm</button>
             </div>
+            ${nutDocViDu}
+            <button type="button" class="nut-luu" onclick="chuyenCauTestTiep()">${nutKeTiepText}</button>
           </div>
         `;
       }
     }
 
     function chuyenCauTestTiep() {
+      if (window.speechSynthesis) {
+        try { window.speechSynthesis.cancel(); } catch (e) {}
+      }
       chiSoCau += 1;
       hienThiCauHoi();
     }
