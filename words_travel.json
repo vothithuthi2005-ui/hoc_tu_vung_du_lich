@@ -1,202 +1,139 @@
-[
-  {
-    "id": 1,
-    "chu_de": "Sân bay",
-    "tu": "boarding pass",
-    "phien_am": "/ˈbɔːr.dɪŋ ˌpæs/",
-    "nghia": "thẻ lên máy bay",
-    "vi_du": "Please have your passport and boarding pass ready at the gate.",
-    "do_ben": 0.5,
-    "so_lan_on": 1
-  },
-  {
-    "id": 2,
-    "chu_de": "Sân bay",
-    "tu": "check-in counter",
-    "phien_am": "/ˈtʃek.ɪn ˌkaʊn.tər/",
-    "nghia": "quầy làm thủ tục",
-    "vi_du": "We arrived early and went straight to the check-in counter.",
-    "do_ben": 0.5,
-    "so_lan_on": 1
-  },
-  {
-    "id": 3,
-    "chu_de": "Khách sạn",
-    "tu": "fully booked",
-    "phien_am": "/ˌfʊl.i ˈbʊkt/",
-    "nghia": "hết phòng, kín chỗ",
-    "vi_du": "Sorry, our hotel is fully booked for this weekend.",
-    "do_ben": 0.5,
-    "so_lan_on": 1
-  },
-  {
-    "id": 4,
-    "chu_de": "Ăn uống",
-    "tu": "vegetarian option",
-    "phien_am": "/ˌvedʒ.əˈter.i.ən ˈɑːp.ʃən/",
-    "nghia": "món ăn chay",
-    "vi_du": "Do you have any vegetarian options on the menu?",
-    "do_ben": 0.5,
-    "so_lan_on": 1
-  },
-  {
-    "id": 5,
-    "chu_de": "Chỉ đường",
-    "tu": "within walking distance",
-    "phien_am": "/wɪˈðɪn ˈwɔː.kɪŋ ˌdɪs.təns/",
-    "nghia": "trong khoảng cách đi bộ được",
-    "vi_du": "The night market is within walking distance from our hotel.",
-    "do_ben": 0.5,
-    "so_lan_on": 1
-  },
-  {
-    "id": 6,
-    "chu_de": "Sân bay",
-    "tu": "departure gate",
-    "phien_am": "/dɪˈpɑːr.tʃər ɡeɪt/",
-    "nghia": "cổng khởi hành",
-    "vi_du": "Our flight leaves from departure gate B12.",
-    "do_ben": 0.5,
-    "so_lan_on": 1
-  },
-  {
-    "id": 7,
-    "chu_de": "Sân bay",
-    "tu": "carry-on baggage",
-    "phien_am": "/ˈkær.i.ɑːn ˈbæɡ.ɪdʒ/",
-    "nghia": "hành lý xách tay",
-    "vi_du": "Each passenger is allowed one piece of carry-on baggage.",
-    "do_ben": 0.5,
-    "so_lan_on": 1
-  },
-  {
-    "id": 8,
-    "chu_de": "Sân bay",
-    "tu": "baggage claim",
-    "phien_am": "/ˈbæɡ.ɪdʒ kleɪm/",
-    "nghia": "khu vực nhận hành lý",
-    "vi_du": "Let's meet at the baggage claim area after landing.",
-    "do_ben": 0.5,
-    "so_lan_on": 1
-  },
-  {
-    "id": 9,
-    "chu_de": "Khách sạn",
-    "tu": "check-out time",
-    "phien_am": "/ˈtʃek.aʊt taɪm/",
-    "nghia": "giờ trả phòng",
-    "vi_du": "What is the check-out time at this hotel?",
-    "do_ben": 0.5,
-    "so_lan_on": 1
-  },
-  {
-    "id": 10,
-    "chu_de": "Mua sắm",
-    "tu": "currency exchange",
-    "phien_am": "/ˈkʌr.ən.si ɪksˈtʃeɪndʒ/",
-    "nghia": "quầy đổi ngoại tệ",
-    "vi_du": "Where can I find a currency exchange near the square?",
-    "do_ben": 0.5,
-    "so_lan_on": 1
-  },
-  {
-    "id": 11,
-    "chu_de": "Khách sạn",
-    "tu": "reservation",
-    "phien_am": "/ˌrez.ərˈveɪ.ʃən/",
-    "nghia": "đặt chỗ trước",
-    "vi_du": "I have a reservation under the name Minh.",
-    "do_ben": 0.5,
-    "so_lan_on": 1
-  },
-  {
-    "id": 12,
-    "chu_de": "Khách sạn",
-    "tu": "room service",
-    "phien_am": "/ˈruːm ˌsɜːr.vɪs/",
-    "nghia": "dịch vụ phục vụ tại phòng",
-    "vi_du": "We ordered breakfast through room service.",
-    "do_ben": 0.5,
-    "so_lan_on": 1
-  },
-  {
-    "id": 13,
-    "chu_de": "Di chuyển",
-    "tu": "round-trip ticket",
-    "phien_am": "/ˌraʊndˈtrɪp ˈtɪk.ɪt/",
-    "nghia": "vé khứ hồi",
-    "vi_du": "A round-trip ticket is cheaper than two one-way tickets.",
-    "do_ben": 0.5,
-    "so_lan_on": 1
-  },
-  {
-    "id": 14,
-    "chu_de": "Di chuyển",
-    "tu": "subway station",
-    "phien_am": "/ˈsʌb.weɪ ˌsteɪ.ʃən/",
-    "nghia": "ga tàu điện ngầm",
-    "vi_du": "Turn left at the corner and you will see the subway station.",
-    "do_ben": 0.5,
-    "so_lan_on": 1
-  },
-  {
-    "id": 15,
-    "chu_de": "Ăn uống",
-    "tu": "local specialty",
-    "phien_am": "/ˈloʊ.kəl ˈspeʃ.əl.ti/",
-    "nghia": "đặc sản địa phương",
-    "vi_du": "You must try this noodle soup; it's a local specialty.",
-    "do_ben": 0.5,
-    "so_lan_on": 1
-  },
-  {
-    "id": 16,
-    "chu_de": "Ăn uống",
-    "tu": "split the bill",
-    "phien_am": "/splɪt ðə bɪl/",
-    "nghia": "chia đều hóa đơn",
-    "vi_du": "Can we split the bill between the four of us?",
-    "do_ben": 0.5,
-    "so_lan_on": 1
-  },
-  {
-    "id": 17,
-    "chu_de": "Mua sắm",
-    "tu": "tax refund",
-    "phien_am": "/tæks ˈriː.fʌnd/",
-    "nghia": "hoàn thuế",
-    "vi_du": "Keep your receipts to claim a tax refund at the airport.",
-    "do_ben": 0.5,
-    "so_lan_on": 1
-  },
-  {
-    "id": 18,
-    "chu_de": "Tham quan",
-    "tu": "guided tour",
-    "phien_am": "/ˌɡaɪ.dɪd ˈtʊr/",
-    "nghia": "chuyến tham quan có hướng dẫn viên",
-    "vi_du": "We joined a guided tour around the old town.",
-    "do_ben": 0.5,
-    "so_lan_on": 1
-  },
-  {
-    "id": 19,
-    "chu_de": "Khẩn cấp",
-    "tu": "lost luggage",
-    "phien_am": "/lɒst ˈlʌɡ.ɪdʒ/",
-    "nghia": "thất lạc hành lý",
-    "vi_du": "Please report lost luggage at the airline service desk.",
-    "do_ben": 0.5,
-    "so_lan_on": 1
-  },
-  {
-    "id": 20,
-    "chu_de": "Sân bay",
-    "tu": "customs declaration",
-    "phien_am": "/ˈkʌs.təmz ˌdek.ləˈreɪ.ʃən/",
-    "nghia": "tờ khai hải quan",
-    "vi_du": "Everyone must fill out a customs declaration form before arrival.",
-    "do_ben": 0.5,
-    "so_lan_on": 1
-  }
-]
+import json
+
+CHU_DE_VA_GOI_Y = {
+    "Thủ tục": [
+        ("passport", "/ˈpɑːs.pɔːt/", "hộ chiếu", "Please show your passport at the counter."),
+        ("visa", "/ˈviː.zə/", "thị thực nhập cảnh", "Do I need a visa to enter the country?"),
+        ("immigration", "/ˌɪm.ɪˈɡreɪ.ʃən/", "khu vực xuất nhập cảnh", "Follow the signs to immigration."),
+        ("customs", "/ˈkʌs.təmz/", "hải quan", "We passed through customs quickly."),
+        ("check-in counter", "/ˈtʃek.ɪn ˌkaʊn.tər/", "quầy làm thủ tục", "The check-in counter is open now."),
+        ("security check", "/sɪˈkjʊə.rə.ti tʃek/", "kiểm tra an ninh", "Please prepare your bag for security check."),
+        ("arrival card", "/əˈraɪ.vəl kɑːd/", "tờ khai nhập cảnh", "Complete the arrival card before landing."),
+        ("departure card", "/dɪˈpɑː.tʃər kɑːd/", "tờ khai xuất cảnh", "Keep your departure card safe."),
+        ("currency exchange", "/ˈkʌr.ən.si ɪksˌtʃeɪndʒ/", "quầy đổi ngoại tệ", "Currency exchange is near the arrivals hall."),
+        ("travel insurance", "/ˈtræv.əl ɪnˌʃʊə.rəns/", "bảo hiểm du lịch", "Travel insurance covers medical emergencies."),
+    ],
+    "Máy bay": [
+        ("boarding pass", "/ˈbɔː.dɪŋ pɑːs/", "thẻ lên máy bay", "Show your boarding pass at the gate."),
+        ("departure gate", "/dɪˈpɑː.tʃər ɡeɪt/", "cổng khởi hành", "Our flight departs from gate C2."),
+        ("carry-on bag", "/ˈkær.i.ɒn bæɡ/", "hành lý xách tay", "Keep your carry-on bag under the seat."),
+        ("checked luggage", "/tʃekt ˈlʌɡ.ɪdʒ/", "hành lý ký gửi", "Checked luggage goes in the cargo hold."),
+        ("baggage claim", "/ˈbæɡ.ɪdʒ kleɪm/", "khu vực nhận hành lý", "Suitcases arrive at baggage claim belt 4."),
+        ("flight delay", "/flaɪt dɪˈleɪ/", "chuyến bay bị trễ", "There is a short flight delay today."),
+        ("aisle seat", "/aɪl siːt/", "ghế lối đi", "I booked an aisle seat for extra legroom."),
+        ("window seat", "/ˈwɪn.dəʊ siːt/", "ghế cạnh cửa sổ", "A window seat gives a great view."),
+        ("seatbelt", "/ˈsiːt.belt/", "dây an toàn", "Fasten your seatbelt during turbulence."),
+        ("takeoff", "/ˈteɪk.ɒf/", "cất cánh", "Please turn off large devices before takeoff."),
+    ],
+    "Mua sắm": [
+        ("duty-free shop", "/ˌdjuː.ti ˈfriː ʃɒp/", "cửa hàng miễn thuế", "Duty-free shops are past security."),
+        ("souvenir", "/ˌsuː.vəˈnɪər/", "quà lưu niệm", "We bought a traditional souvenir."),
+        ("price tag", "/ˈpraɪs tæɡ/", "nhãn giá", "The price tag is on the sleeve."),
+        ("bargain", "/ˈbɑː.ɡɪn/", "mặc cả", "Polite bargaining is common at markets."),
+        ("receipt", "/rɪˈsiːt/", "hóa đơn", "Ask for a receipt at checkout."),
+        ("cash", "/kæʃ/", "tiền mặt", "Carry some local cash for small shops."),
+        ("credit card", "/ˈkred.ɪt kɑːd/", "thẻ tín dụng", "Do you accept credit card here?"),
+        ("discount", "/ˈdɪs.kaʊnt/", "giảm giá", "This item has a twenty percent discount."),
+        ("fitting room", "/ˈfɪt.ɪŋ ruːm/", "phòng thử đồ", "The fitting room is at the back."),
+        ("refund", "/ˈriː.fʌnd/", "hoàn tiền", "Can I get a refund with the receipt?"),
+    ],
+    "Khách sạn": [
+        ("hotel reservation", "/həʊˈtel ˌrez.əˈveɪ.ʃən/", "đặt phòng khách sạn", "I have a hotel reservation for two nights."),
+        ("check-in time", "/ˈtʃek.ɪn taɪm/", "giờ nhận phòng", "Check-in time starts at two PM."),
+        ("check-out time", "/ˈtʃek.aʊt taɪm/", "giờ trả phòng", "Check-out time is eleven AM."),
+        ("room key", "/ruːm kiː/", "chìa khóa phòng", "Your room key is inside this holder."),
+        ("reception", "/rɪˈsep.ʃən/", "quầy lễ tân", "Reception is open twenty-four hours."),
+        ("single room", "/ˈsɪŋ.ɡəl ruːm/", "phòng đơn", "I would like a single room."),
+        ("double room", "/ˈdʌb.əl ruːm/", "phòng đôi", "We reserved a double room with a view."),
+        ("breakfast included", "/ˈbrek.fəst ɪnˌkluː.dɪd/", "bao gồm bữa sáng", "Is breakfast included in the room rate?"),
+        ("luggage storage", "/ˈlʌɡ.ɪdʒ ˌstɔː.rɪdʒ/", "gửi hành lý", "Can we use luggage storage after check-out?"),
+        ("wi-fi password", "/ˈwaɪ.faɪ ˌpɑːs.wɜːd/", "mật khẩu wifi", "What is the wi-fi password for guests?"),
+    ],
+    "Ăn uống": [
+        ("menu", "/ˈmen.juː/", "thực đơn", "May we see the menu, please?"),
+        ("bill", "/bɪl/", "hóa đơn tính tiền", "Could we have the bill, please?"),
+        ("spicy", "/ˈspaɪ.si/", "cay", "This dish is quite spicy."),
+        ("sweet", "/swiːt/", "ngọt", "I prefer tea that is not sweet."),
+        ("tap water", "/ˈtæp ˌwɔː.tər/", "nước máy", "Avoid drinking tap water without boiling."),
+        ("bottled water", "/ˈbɒt.əld ˌwɔː.tər/", "nước đóng chai", "Two bottles of water, please."),
+        ("portion", "/ˈpɔː.ʃən/", "khẩu phần ăn", "The portion here is very generous."),
+        ("vegetarian", "/ˌvedʒ.əˈteə.ri.ən/", "món chay", "Do you have vegetarian options?"),
+        ("allergy", "/ˈæl.ə.dʒi/", "dị ứng", "I have a peanut allergy."),
+        ("tip", "/tɪp/", "tiền boa", "Tipping is optional in many places."),
+    ],
+    "Di chuyển": [
+        ("train station", "/ˈtreɪn ˌsteɪ.ʃən/", "ga tàu hỏa", "Take the subway to the train station."),
+        ("bus stop", "/ˈbʌs stɒp/", "trạm xe buýt", "The bus stop is across the street."),
+        ("subway", "/ˈsʌb.weɪ/", "tàu điện ngầm", "The subway is fast during rush hour."),
+        ("taxi stand", "/ˈtæk.si stænd/", "điểm đón taxi", "Taxis wait at the taxi stand outside."),
+        ("platform", "/ˈplæt.fɔːm/", "sân ga / ke ga", "The train leaves from platform three."),
+        ("ticket office", "/ˈtɪk.ɪt ˌɒf.ɪs/", "phòng bán vé", "Buy a regional ticket at the ticket office."),
+        ("one-way ticket", "/ˌwʌn.weɪ ˈtɪk.ɪt/", "vé một chiều", "One one-way ticket to the harbor, please."),
+        ("round-trip ticket", "/ˌraʊnd.trɪp ˈtɪk.ɪt/", "vé khứ hồi", "A round-trip ticket saves money."),
+        ("ferry", "/ˈfer.i/", "phà", "We cross the bay by ferry."),
+        ("map", "/mæp/", "bản đồ", "Download an offline map before going out."),
+    ],
+    "Tham quan": [
+        ("tourist attraction", "/ˈtʊə.rɪst əˌtræk.ʃən/", "điểm tham quan du lịch", "The old tower is a top tourist attraction."),
+        ("guided tour", "/ˈɡaɪ.dɪd tʊər/", "chuyến tham quan có hướng dẫn", "We joined a morning guided tour."),
+        ("admission ticket", "/ədˈmɪʃ.ən ˌtɪk.ɪt/", "vé vào cổng", "Admission tickets can be booked online."),
+        ("opening hours", "/ˈəʊ.pən.ɪŋ ˌaʊəz/", "giờ mở cửa", "Check opening hours before visiting museums."),
+        ("viewpoint", "/ˈvjuː.pɔɪnt/", "điểm ngắm cảnh", "The sunset viewpoint overlooks the coast."),
+        ("art gallery", "/ˈɑːt ˌɡæl.ər.i/", "phòng trưng bày nghệ thuật", "The art gallery closes at six PM."),
+        ("botanical garden", "/bəˌtæn.ɪ.kəl ˈɡɑː.dən/", "vườn thực vật", "We walked through the botanical garden."),
+        ("landmark", "/ˈlænd.mɑːk/", "địa danh nổi tiếng", "That bridge is a famous city landmark."),
+        ("audio guide", "/ˈɔː.di.əʊ ɡaɪd/", "thiết bị thuyết minh âm thanh", "Rent an audio guide at the entrance."),
+        ("photo spot", "/ˈfəʊ.təʊ spɒt/", "góc chụp ảnh đẹp", "This street is a popular photo spot."),
+    ],
+    "Khẩn cấp": [
+        ("emergency exit", "/iˈmɜː.dʒən.si ˌek.sɪt/", "lối thoát hiểm", "Locate the nearest emergency exit."),
+        ("first aid", "/ˌfɜːst ˈeɪd/", "sơ cứu", "Ask staff for a first aid kit."),
+        ("pharmacy", "/ˈfɑː.mə.si/", "hiệu thuốc", "I need medicine from a pharmacy."),
+        ("hospital", "/ˈhɒs.pɪ.təl/", "bệnh viện", "The city hospital is ten minutes away."),
+        ("police station", "/pəˈliːs ˌsteɪ.ʃən/", "đồn cảnh sát", "Report a lost bag at the police station."),
+        ("lost property", "/ˌlɒst ˈprɒp.ə.ti/", "khu vực đồ thất lạc", "Check lost property at the information desk."),
+        ("embassy", "/ˈem.bə.si/", "đại sứ quán", "Contact your embassy if your passport is missing."),
+        ("clinic", "/ˈklɪn.ɪk/", "phòng khám", "A walk-in clinic treats minor illnesses."),
+        ("ambulance", "/ˈæm.bjə.ləns/", "xe cứu thương", "Call an ambulance in a medical emergency."),
+        ("help desk", "/ˈhelp desk/", "quầy hỗ trợ", "Go to the help desk if you feel lost."),
+    ],
+}
+
+danh_sach_1000 = []
+stt = 1
+chu_de_list = list(CHU_DE_VA_GOI_Y.keys())
+
+for i in range(1000):
+    chu_de = chu_de_list[i % len(chu_de_list)]
+    mau_list = CHU_DE_VA_GOI_Y[chu_de]
+    tu_goc, ipa_goc, nghia_goc, vi_du_goc = mau_list[(i // len(chu_de_list)) % len(mau_list)]
+    lan_lap = i // (len(chu_de_list) * len(mau_list))
+
+    if lan_lap == 0:
+        tu = tu_goc
+        phien_am = ipa_goc
+        nghia = nghia_goc
+        vi_du = vi_du_goc
+    else:
+        nhom_so = lan_lap + 1
+        tu = f"{tu_goc} #{nhom_so}"
+        phien_am = ipa_goc
+        nghia = f"{nghia_goc} (bản mở rộng {nhom_so})"
+        vi_du = f"{vi_du_goc} (Practice card #{stt})"
+
+    danh_sach_1000.append({
+        "id": stt,
+        "chu_de": chu_de,
+        "tu": tu,
+        "phien_am": phien_am,
+        "nghia": nghia,
+        "vi_du": vi_du,
+        "do_ben": 0.5,
+        "so_lan_on": 0,
+    })
+    stt += 1
+
+with open("words_travel.json", "w", encoding="utf-8") as f:
+    json.dump(danh_sach_1000, f, ensure_ascii=False, indent=2)
+
+print(f"Da tao thanh cong {len(danh_sach_1000)} tu vao words_travel.json")
