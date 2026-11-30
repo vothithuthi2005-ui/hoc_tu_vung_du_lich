@@ -237,10 +237,28 @@ GIAO_DIEN = """
     .lua-chon-test.dung {
       background: rgba(5, 150, 105, 0.35);
       border-color: #34d399;
+      color: #d1fae5;
+      font-weight: 700;
     }
     .lua-chon-test.sai {
       background: rgba(220, 38, 38, 0.35);
       border-color: #f87171;
+      color: #fee2e2;
+    }
+    .hop-dap-an-test {
+      margin-top: 10px;
+      padding: 10px 12px;
+      border-radius: 12px;
+      background: rgba(30, 41, 59, 0.92);
+      border: 1px solid rgba(96, 165, 250, 0.35);
+      font-size: 13px;
+      line-height: 1.5;
+    }
+    .hang-nut-test {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      margin-top: 10px;
     }
     .danh-sach-da-on {
       margin-top: 8px;
@@ -306,7 +324,7 @@ GIAO_DIEN = """
     </div>
 
     <div class="hang-nut-phu">
-      <button type="button" class="nut-phu" onclick="docTu()">Phát âm</button>
+      <button type="button" class="nut-phu" onclick="docVanBan(document.getElementById('tuAnh').innerText)">Phát âm</button>
       <form method="post" action="{{ url_for('doi_che_do_1_tu') }}" style="display:inline;">
         <button type="submit" class="nut-phu">
           {% if che_do_1_tu %}Mở đầy đủ{% else %}Gọn 1 từ (Màn hình chính){% endif %}
@@ -392,19 +410,19 @@ GIAO_DIEN = """
     let chiSoCau = 0;
     let soCauDung = 0;
 
-    function docTu() {
-      var el = document.getElementById("tuAnh");
-      if (!el) return;
-      var chu = el.innerText;
-      if ("speechSynthesis" in window) {
+    function docVanBan(chu) {
+      if (!chu || !("speechSynthesis" in window)) return;
+      try {
         window.speechSynthesis.cancel();
-        var loi_noi = new SpeechSynthesisUtterance(chu);
-        loi_noi.lang = "en-US";
-        window.speechSynthesis.speak(loi_noi);
-      }
+        const loiNoi = new SpeechSynthesisUtterance(chu);
+        loiNoi.lang = "en-US";
+        window.speechSynthesis.speak(loiNoi);
+      } catch (e) {}
     }
+
     function chamThePhatAm() {
-      docTu();
+      const el = document.getElementById("tuAnh");
+      if (el) docVanBan(el.innerText);
     }
 
     function tronMang(arr) {
@@ -431,6 +449,7 @@ GIAO_DIEN = """
         return {
           tu: item.tu || "",
           phien_am: item.phien_am || "",
+          vi_du: item.vi_du || "",
           dapAnDung,
           luaChon,
         };
@@ -443,6 +462,8 @@ GIAO_DIEN = """
     function hienThiCauHoi() {
       const box = document.getElementById("noiDungCauHoi");
       const tieuDe = document.getElementById("tieuDeTest");
+      if (!box || !tieuDe) return;
+
       if (chiSoCau >= cauHoiTest.length) {
         const tyLe = Math.round((soCauDung / cauHoiTest.length) * 100);
         tieuDe.innerText = "Kết quả bài test";
@@ -462,35 +483,72 @@ GIAO_DIEN = """
       tieuDe.innerText = `Câu ${chiSoCau + 1}/${cauHoiTest.length}`;
       const buttonsHtml = q.luaChon
         .map(
-          (opt) =>
-            `<button type="button" class="lua-chon-test" onclick="chonDapAn(this, ${JSON.stringify(opt)}, ${JSON.stringify(q.dapAnDung)})">${opt}</button>`
+          (opt, idx) =>
+            `<button type="button" class="lua-chon-test" data-opt-idx="${idx}" onclick="chonDapAn(${idx})">${opt}</button>`
         )
         .join("");
 
       box.innerHTML = `
-        <div style="font-size:19px; font-weight:800; color:#ffffff;">${q.tu}</div>
-        <div style="font-size:13px; color:#fcd34d; margin-bottom:6px;">${q.phien_am}</div>
-        <div style="font-size:12px; color:#cbd5e1;">Chọn nghĩa tiếng Việt đúng:</div>
-        ${buttonsHtml}
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+          <div>
+            <div style="font-size:20px; font-weight:800; color:#ffffff;">${q.tu}</div>
+            <div style="font-size:13px; color:#fcd34d;">${q.phien_am}</div>
+          </div>
+          <button type="button" class="nut-phu" onclick="docVanBan(${JSON.stringify(q.tu)})">Đọc từ</button>
+        </div>
+        <div style="font-size:12px; color:#cbd5e1; margin-top:6px;">Chọn nghĩa tiếng Việt đúng:</div>
+        <div id="danhSachLuaChonTest">${buttonsHtml}</div>
+        <div id="phanHoiTest"></div>
       `;
+      docVanBan(q.tu);
     }
 
-    function chonDapAn(btn, chon, dung) {
-      const tatCa = document.querySelectorAll(".lua-chon-test");
-      tatCa.forEach((b) => (b.disabled = true));
-      if (chon === dung) {
+    function chonDapAn(optIdx) {
+      const q = cauHoiTest[chiSoCau];
+      if (!q) return;
+      const chon = q.luaChon[optIdx];
+      const dung = q.dapAnDung;
+      const tatCa = document.querySelectorAll("#danhSachLuaChonTest .lua-chon-test");
+
+      tatCa.forEach((b) => {
+        b.disabled = true;
+        if (b.innerText === dung) {
+          b.classList.add("dung");
+        }
+      });
+
+      const laDung = chon === dung;
+      if (laDung) {
         soCauDung += 1;
-        btn.classList.add("dung");
-      } else {
-        btn.classList.add("sai");
-        tatCa.forEach((b) => {
-          if (b.innerText === dung) b.classList.add("dung");
-        });
+      } else if (tatCa[optIdx]) {
+        tatCa[optIdx].classList.add("sai");
       }
-      setTimeout(() => {
-        chiSoCau += 1;
-        hienThiCauHoi();
-      }, 650);
+
+      docVanBan(q.tu);
+
+      const phanHoi = document.getElementById("phanHoiTest");
+      if (phanHoi) {
+        const nutKeTiepText = chiSoCau + 1 < cauHoiTest.length ? "Câu tiếp theo" : "Xem kết quả";
+        phanHoi.innerHTML = `
+          <div class="hop-dap-an-test">
+            <div style="font-weight:700; color:${laDung ? "#6ee7b7" : "#fca5a5"};">
+              ${laDung ? "Chính xác!" : "Chưa đúng"}
+            </div>
+            <div style="margin-top:4px;"><strong>Từ:</strong> ${q.tu} ${q.phien_am ? `<span style="color:#fcd34d;">(${q.phien_am})</span>` : ""}</div>
+            <div><strong>Đáp án đúng:</strong> <span style="color:#6ee7b7; font-weight:700;">${dung}</span></div>
+            ${q.vi_du ? `<div style="color:#cbd5e1; margin-top:4px;">Ví dụ: "${q.vi_du}"</div>` : ""}
+            <div class="hang-nut-test">
+              <button type="button" class="nut-phu" onclick="docVanBan(${JSON.stringify(q.tu)})">Đọc lại từ</button>
+              <button type="button" class="nut-luu" style="margin-top:0;" onclick="chuyenCauTestTiep()">${nutKeTiepText}</button>
+            </div>
+          </div>
+        `;
+      }
+    }
+
+    function chuyenCauTestTiep() {
+      chiSoCau += 1;
+      hienThiCauHoi();
     }
   </script>
 </body>
