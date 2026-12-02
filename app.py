@@ -370,20 +370,6 @@ GIAO_DIEN = """
     </form>
 
     <details class="hop-tuy-chinh">
-      <summary>Hồ sơ cá nhân (Tách riêng từng người)</summary>
-      <div style="margin-top:8px; font-size:12px; color:#cbd5e1; line-height:1.5;">
-        <div>Mã người dùng hiện tại: <strong style="color:#6ee7b7;">{{ user_id }}</strong></div>
-        <div style="color:#94a3b8; font-size:11px; margin-top:2px;">
-          Mỗi trình duyệt/người dùng có tiến độ, giờ học và cài đặt riêng biệt.
-        </div>
-        <form method="post" action="{{ url_for('doi_nguoi_dung') }}" style="margin-top:8px;">
-          <input class="truong-nhap" type="text" name="ma_nguoi_dung" placeholder="Nhập mã người dùng (để trống nếu tạo mới)" />
-          <button type="submit" class="nut-luu">Đổi / Tạo hồ sơ người dùng khác</button>
-        </form>
-      </div>
-    </details>
-
-    <details class="hop-tuy-chinh">
       <summary>Cài đặt thời gian rảnh & nhắc học</summary>
       <form method="post" action="{{ url_for('cai_dat_nhac_hoc') }}">
         <label style="display:block; margin-top:8px; font-size:12px; color:#cbd5e1;">
@@ -994,7 +980,6 @@ def trang_chu():
 
         html = render_template_string(
             GIAO_DIEN,
-            user_id=user_id,
             tu=tu,
             kha_nang=kha_nang,
             chu_ky=chu_ky,
@@ -1029,7 +1014,6 @@ def trang_chu():
             danh_sach_da_nho = [item for item in danh_sach_tu if item.get("id") in da_nho_ids]
             html = render_template_string(
                 GIAO_DIEN,
-                user_id=user_id,
                 tu=tu_du_phong,
                 kha_nang=0.5,
                 chu_ky=1,
@@ -1055,20 +1039,6 @@ def trang_chu():
         return _gan_cookie_user(make_response("Lỗi hiển thị dữ liệu từ vựng", 500), user_id)
 
 
-@app.route("/doi-nguoi-dung", methods=["POST"])
-def doi_nguoi_dung():
-    user_id_cu, _ = _lay_hoac_tao_user_id()
-    nhap = _chuan_hoa_user_id(request.form.get("ma_nguoi_dung", ""))
-    user_id_moi = nhap if nhap else uuid4().hex[:12]
-
-    _, trang_thai_moi = _tai_tu_va_trang_thai(user_id_moi)
-    trang_thai_moi["thong_bao"] = f"Đang dùng hồ sơ riêng của mã: {user_id_moi}"
-    ghi_json(_tep_trang_thai_cua_user(user_id_moi), trang_thai_moi)
-
-    resp = make_response(redirect(url_for("trang_chu")))
-    return _gan_cookie_user(resp, user_id_moi if user_id_moi else user_id_cu)
-
-
 @app.route("/cai-dat-nhac-hoc", methods=["POST"])
 def cai_dat_nhac_hoc():
     user_id, _ = _lay_hoac_tao_user_id()
@@ -1085,7 +1055,7 @@ def cai_dat_nhac_hoc():
 
         trang_thai["tu_dong_gio_ranh"] = request.form.get("tu_dong_gio_ranh") == "1"
         trang_thai["bat_nhac_hoc"] = request.form.get("bat_nhac_hoc") == "1"
-        trang_thai["thong_bao"] = f"Đã lưu lịch nhắc học lúc {trang_thai['gio_nhac_hoc']} cho hồ sơ {user_id}."
+        trang_thai["thong_bao"] = f"Đã lưu lịch nhắc học lúc {trang_thai['gio_nhac_hoc']}."
         ghi_json(tep_state, trang_thai)
     except Exception as err:
         print(f"[LOI CAI DAT NHAC HOC] {err}")
