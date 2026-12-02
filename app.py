@@ -1,5 +1,6 @@
 import json
 import os
+import re
 from uuid import uuid4
 from flask import Flask, jsonify, redirect, render_template_string, request, url_for
 from model import (
@@ -21,6 +22,8 @@ TEP_TU_VUNG = os.path.join(THU_MUC_DU_LIEU, "words_travel.json")
 TEP_TRANG_THAI = os.path.join(THU_MUC_DU_LIEU, "state.json")
 THU_MUC_ANH = os.path.join("static", "uploads")
 os.makedirs(THU_MUC_ANH, exist_ok=True)
+
+CHU_DE_LOC_RIENG = {"máy bay", "mua sắm", "khách sạn"}
 
 
 GIAO_DIEN = """
@@ -294,8 +297,8 @@ GIAO_DIEN = """
 <body>
   <div class="khung-dien-thoai {% if che_do_1_tu %}che-do-1-tu{% endif %}">
     <div class="dau-trang">
-      <span class="nhan-chu-de">{{ tu.chu_de }}</span>
-      <span>Đã nhớ: {{ so_da_nho }}/{{ tong_tu }} từ</span>
+      <span class="nhan-chu-de">{{ nhan_hien_thi_chu_de }}</span>
+      <span>Mục này: {{ da_nho_trong_nhom }}/{{ tong_tu_loc }} · Tổng: {{ so_da_nho }}/{{ tong_tu }}</span>
     </div>
 
     <form method="post" action="{{ url_for('chon_chu_de') }}" class="thanh-chu-de">
@@ -324,7 +327,7 @@ GIAO_DIEN = """
     </div>
 
     <div class="hang-nut-phu">
-      <button type="button" class="nut-phu" onclick="docVanBan(document.getElementById('tuAnh').innerText)">Phát âm</button>
+      <button type="button" class="nut-phu" onclick="docTu(document.getElementById('tuAnh').innerText)">Phát âm</button>
       <form method="post" action="{{ url_for('doi_che_do_1_tu') }}" style="display:inline;">
         <button type="submit" class="nut-phu">
           {% if che_do_1_tu %}Mở đầy đủ{% else %}Gọn 1 từ (Màn hình chính){% endif %}
@@ -347,14 +350,14 @@ GIAO_DIEN = """
     </details>
 
     <details class="hop-tuy-chinh">
-      <summary>Từ đã ôn / đã nhớ ({{ so_da_nho }}/{{ tong_tu }})</summary>
+      <summary>Từ đã ôn / đã nhớ · {{ nhan_hien_thi_chu_de }} ({{ da_nho_trong_nhom }}/{{ tong_tu_loc }})</summary>
       <div class="danh-sach-da-on">
         {% if danh_sach_da_nho %}
           {% for item in danh_sach_da_nho %}
             <div>• <strong>{{ item.tu }}</strong> [{{ item.chu_de }}]: {{ item.nghia }}</div>
           {% endfor %}
         {% else %}
-          <div>Chưa có từ nào được đánh dấu đã nhớ.</div>
+          <div>Chưa có từ nào được đánh dấu đã nhớ trong mục "{{ nhan_hien_thi_chu_de }}".</div>
         {% endif %}
       </div>
     </details>
@@ -378,14 +381,14 @@ GIAO_DIEN = """
       </form>
     </details>
 
-    <details class="hop-tuy-chinh" id="khoiBaiTest">
-      <summary>Bài test ({{ tong_tu_loc }} từ)</summary>
+    <details class="hop-tuy-chinh" id="khoiBaiTest" {% if mo_bai_test %}open{% endif %}>
+      <summary id="summaryBaiTest">Bài test mục "{{ nhan_hien_thi_chu_de }}" ({{ tong_tu_loc }} từ)</summary>
       <div style="margin-top:8px;">
         <div id="tieuDeTest" style="font-weight:700; color:#a5b4fc; font-size:13px;">
-          Kiểm tra từ vựng trong "{{ chu_de_dang_chon }}"
+          Kiểm tra mục "{{ nhan_hien_thi_chu_de }}" ({{ tong_tu_loc }} từ)
         </div>
         <div id="noiDungCauHoi" style="margin-top:8px;">
-          <button type="button" class="nut-luu" onclick="batDauTest()">Bắt đầu bài test</button>
+          <button type="button" class="nut-luu" onclick="batDauTest()">Bắt đầu bài test "{{ nhan_hien_thi_chu_de }}"</button>
         </div>
       </div>
     </details>
@@ -406,11 +409,30 @@ GIAO_DIEN = """
 
   <script>
     const DU_LIEU_TEST = {{ danh_sach_test_json | safe }};
+    const MUC_DANG_CHON = {{ nhan_hien_thi_chu_de | tojson }};
     let cauHoiTest = [];
     let chiSoCau = 0;
     let soCauDung = 0;
 
-    function docVanBan(chu) {
+    function lamSachTuDeDoc(chu) {
+      if (!chu) return "";
+      return String(chu)
+        .replace(/#\d+/g, "")
+        .replace(/\([^)]*\)/g, "")
+        .replace(/\s+/g, " ")
+        .trim();
+    }
+
+    function lamSachViDuDeDoc(chu) {
+      if (!chu) return "";
+      return String(chu)
+        .replace(/\(Practice card\s*#?\d+\)/gi, "")
+        .replace(/#\d+/g, "")
+        .replace(/\s+/g, " ")
+        .trim();
+    }
+
+    function phatAmNoiDung(chu) {
       if (!chu || !("speechSynthesis" in window)) return;
       try {
         window.speechSynthesis.cancel();
@@ -420,9 +442,17 @@ GIAO_DIEN = """
       } catch (e) {}
     }
 
+    function docTu(chu) {
+      phatAmNoiDung(lamSachTuDeDoc(chu));
+    }
+
+    function docViDu(chu) {
+      phatAmNoiDung(lamSachViDuDeDoc(chu));
+    }
+
     function chamThePhatAm() {
       const el = document.getElementById("tuAnh");
-      if (el) docVanBan(el.innerText);
+      if (el) docTu(el.innerText);
     }
 
     function tronMang(arr) {
@@ -447,9 +477,9 @@ GIAO_DIEN = """
           .map((x) => x.nghia);
         const luaChon = tronMang([dapAnDung, ...nhieu]);
         return {
-          tu: item.tu || "",
+          tu: lamSachTuDeDoc(item.tu || ""),
           phien_am: item.phien_am || "",
-          vi_du: item.vi_du || "",
+          vi_du: lamSachViDuDeDoc(item.vi_du || ""),
           dapAnDung,
           luaChon,
         };
@@ -466,21 +496,21 @@ GIAO_DIEN = """
 
       if (chiSoCau >= cauHoiTest.length) {
         const tyLe = Math.round((soCauDung / cauHoiTest.length) * 100);
-        tieuDe.innerText = "Kết quả bài test";
+        tieuDe.innerText = `Kết quả bài test "${MUC_DANG_CHON}"`;
         box.innerHTML = `
           <div style="font-size:15px; font-weight:700; color:#6ee7b7; margin-top:4px;">
             Đúng ${soCauDung}/${cauHoiTest.length} câu (${tyLe}%)
           </div>
           <div style="font-size:12px; color:#cbd5e1; margin-top:4px;">
-            ${tyLe >= 80 ? "Bạn nhớ rất chắc phần từ vựng này!" : "Khá tốt, hãy ôn thêm các từ chưa chắc rồi làm lại nhé."}
+            ${tyLe >= 80 ? "Bạn nhớ rất chắc mục này!" : "Khá tốt, hãy ôn thêm các từ chưa chắc rồi làm lại nhé."}
           </div>
-          <button type="button" class="nut-luu" onclick="batDauTest()">Làm lại bài test</button>
+          <button type="button" class="nut-luu" onclick="batDauTest()">Làm lại bài test "${MUC_DANG_CHON}"</button>
         `;
         return;
       }
 
       const q = cauHoiTest[chiSoCau];
-      tieuDe.innerText = `Câu ${chiSoCau + 1}/${cauHoiTest.length}`;
+      tieuDe.innerText = `Mục "${MUC_DANG_CHON}" · Câu ${chiSoCau + 1}/${cauHoiTest.length}`;
       const buttonsHtml = q.luaChon
         .map(
           (opt, idx) =>
@@ -522,7 +552,7 @@ GIAO_DIEN = """
       if (phanHoi) {
         const nutKeTiepText = chiSoCau + 1 < cauHoiTest.length ? "Câu tiếp theo" : "Xem kết quả";
         const nutNgheViDu = q.vi_du
-          ? `<button type="button" class="nut-phu" onclick='docVanBan(${JSON.stringify(q.vi_du)})'>Nghe lại ví dụ</button>`
+          ? `<button type="button" class="nut-phu" onclick='docViDu(${JSON.stringify(q.vi_du)})'>Nghe lại ví dụ</button>`
           : "";
 
         phanHoi.innerHTML = `
@@ -534,7 +564,7 @@ GIAO_DIEN = """
             <div><strong>Đáp án đúng:</strong> <span style="color:#6ee7b7; font-weight:700;">${dung}</span></div>
             ${q.vi_du ? `<div style="color:#cbd5e1; margin-top:4px;">Ví dụ: "${q.vi_du}"</div>` : ""}
             <div class="hang-nut-test">
-              <button type="button" class="nut-phu" onclick='docVanBan(${JSON.stringify(q.tu)})'>Nghe lại từ</button>
+              <button type="button" class="nut-phu" onclick='docTu(${JSON.stringify(q.tu)})'>Nghe lại từ</button>
               ${nutNgheViDu}
             </div>
             <button type="button" class="nut-luu" onclick="chuyenCauTestTiep()">${nutKeTiepText}</button>
@@ -553,10 +583,48 @@ GIAO_DIEN = """
 """
 
 
+def _chuan_hoa_chu_de(cd):
+    return " ".join(str(cd or "").strip().split())
+
+
+def _la_muc_loc_rieng(cd):
+    return _chuan_hoa_chu_de(cd).lower() in CHU_DE_LOC_RIENG
+
+
+def _lam_sach_tu_chuoi(tu):
+    if not tu:
+        return ""
+    sach = re.sub(r"#\d+", "", str(tu))
+    sach = re.sub(r"\([^)]*\)", "", sach)
+    return re.sub(r"\s+", " ", sach).strip()
+
+
+def _lam_sach_vi_du_chuoi(vi_du):
+    if not vi_du:
+        return ""
+    sach = re.sub(r"\(Practice card\s*#?\d+\)", "", str(vi_du), flags=re.IGNORECASE)
+    sach = re.sub(r"#\d+", "", sach)
+    return re.sub(r"\s+", " ", sach).strip()
+
+
 def _tai_tu_va_trang_thai():
-    danh_sach_tu = doc_json(TEP_TU_VUNG, [])
-    if not isinstance(danh_sach_tu, list):
-        danh_sach_tu = []
+    danh_sach_tu_goc = doc_json(TEP_TU_VUNG, [])
+    if not isinstance(danh_sach_tu_goc, list):
+        danh_sach_tu_goc = []
+
+    danh_sach_tu = []
+    for item in danh_sach_tu_goc:
+        if not isinstance(item, dict):
+            continue
+        ban_sao = dict(item)
+        ban_sao["chu_de"] = _chuan_hoa_chu_de(ban_sao.get("chu_de", "")) or "Du lịch"
+        ban_sao["tu"] = _lam_sach_tu_chuoi(ban_sao.get("tu", ""))
+        ban_sao["vi_du"] = _lam_sach_vi_du_chuoi(ban_sao.get("vi_du", ""))
+        danh_sach_tu.append(ban_sao)
+
+    valid_ids = [item.get("id") for item in danh_sach_tu if "id" in item]
+    valid_set = set(valid_ids)
+
     trang_thai_goc = doc_json(TEP_TRANG_THAI, {})
     if not isinstance(trang_thai_goc, dict):
         trang_thai_goc = {}
@@ -567,18 +635,17 @@ def _tai_tu_va_trang_thai():
         if k not in trang_thai:
             trang_thai[k] = v
 
-    da_nho_ids = trang_thai.get("da_nho_ids", [])
-    if not isinstance(da_nho_ids, list):
-        da_nho_ids = []
-    for item in danh_sach_tu:
-        if item.get("so_lan_on", 0) > 0 and item.get("id") not in da_nho_ids:
-            da_nho_ids.append(item.get("id"))
+    da_nho_ids = []
+    for tid in trang_thai.get("da_nho_ids", []):
+        if tid in valid_set and tid not in da_nho_ids:
+            da_nho_ids.append(tid)
     trang_thai["da_nho_ids"] = da_nho_ids
 
-    if not trang_thai.get("chu_de_dang_chon"):
-        trang_thai["chu_de_dang_chon"] = "Tất cả"
+    chu_de_chuan = _chuan_hoa_chu_de(trang_thai.get("chu_de_dang_chon"))
+    trang_thai["chu_de_dang_chon"] = chu_de_chuan or "Tất cả"
 
     trang_thai["che_do_1_tu"] = bool(trang_thai.get("che_do_1_tu", False))
+    trang_thai["mo_bai_test"] = bool(trang_thai.get("mo_bai_test", False))
 
     return danh_sach_tu, trang_thai
 
@@ -586,20 +653,25 @@ def _tai_tu_va_trang_thai():
 def _lay_danh_sach_chu_de(danh_sach_tu):
     chu_de_co_san = []
     for item in danh_sach_tu:
-        cd = (item.get("chu_de") or "").strip()
+        cd = _chuan_hoa_chu_de(item.get("chu_de"))
         if cd and cd not in chu_de_co_san:
             chu_de_co_san.append(cd)
     return ["Tất cả"] + chu_de_co_san
 
 
 def _loc_tu_theo_chu_de(danh_sach_tu, chu_de_dang_chon):
-    if not chu_de_dang_chon or chu_de_dang_chon == "Tất cả":
+    cd_chuan = _chuan_hoa_chu_de(chu_de_dang_chon)
+    if not cd_chuan or cd_chuan == "Tất cả" or not _la_muc_loc_rieng(cd_chuan):
         return danh_sach_tu
-    ket_qua = [item for item in danh_sach_tu if (item.get("chu_de") or "").strip() == chu_de_dang_chon]
-    return ket_qua if ket_qua else danh_sach_tu
+    return [
+        item for item in danh_sach_tu
+        if _chuan_hoa_chu_de(item.get("chu_de")).lower() == cd_chuan.lower()
+    ]
 
 
 def _lay_tu_theo_id_hoac_mac_dinh(danh_sach_tu, trang_thai):
+    if not danh_sach_tu:
+        return {}
     id_hien_tai = trang_thai.get("tu_hien_tai_id")
     if id_hien_tai is not None:
         for item in danh_sach_tu:
@@ -630,12 +702,14 @@ def trang_chu():
             return "Không có dữ liệu từ vựng trong words_travel.json", 400
 
         danh_sach_chu_de = _lay_danh_sach_chu_de(danh_sach_tu)
-        chu_de_dang_chon = trang_thai.get("chu_de_dang_chon", "Tất cả")
-        if chu_de_dang_chon not in danh_sach_chu_de:
+        chu_de_dang_chon = _chuan_hoa_chu_de(trang_thai.get("chu_de_dang_chon")) or "Tất cả"
+        if chu_de_dang_chon != "Tất cả" and chu_de_dang_chon not in danh_sach_chu_de:
             chu_de_dang_chon = "Tất cả"
             trang_thai["chu_de_dang_chon"] = "Tất cả"
 
         tu_theo_chu_de = _loc_tu_theo_chu_de(danh_sach_tu, chu_de_dang_chon)
+        nhan_hien_thi_chu_de = chu_de_dang_chon if _la_muc_loc_rieng(chu_de_dang_chon) else "Tất cả"
+
         tu_hien_tai = _lay_tu_theo_id_hoac_mac_dinh(tu_theo_chu_de, trang_thai)
         if "id" in tu_hien_tai:
             trang_thai["tu_hien_tai_id"] = tu_hien_tai["id"]
@@ -666,16 +740,24 @@ def trang_chu():
         bang_xep_hang.sort(key=lambda x: x["kha_nang"])
 
         da_nho_ids = set(trang_thai.get("da_nho_ids", []))
-        danh_sach_da_nho = [
-            item for item in danh_sach_tu if item.get("id") in da_nho_ids or item.get("so_lan_on", 0) > 0
+        danh_sach_da_nho_tat_ca = [
+            item for item in danh_sach_tu if item.get("id") in da_nho_ids
         ]
-        so_da_nho = len(danh_sach_da_nho)
+        so_da_nho = len(danh_sach_da_nho_tat_ca)
         tong_tu = len(danh_sach_tu)
 
-        da_nho_trong_nhom = sum(
-            1 for item in tu_theo_chu_de if item.get("id") in da_nho_ids or item.get("so_lan_on", 0) > 0
-        )
-        da_hoc_het_chu_de = len(tu_theo_chu_de) > 0 and da_nho_trong_nhom >= len(tu_theo_chu_de)
+        if nhan_hien_thi_chu_de == "Tất cả":
+            danh_sach_da_nho = danh_sach_da_nho_tat_ca
+            da_nho_trong_nhom = so_da_nho
+        else:
+            ids_trong_nhom = {item.get("id") for item in tu_theo_chu_de}
+            danh_sach_da_nho = [
+                item for item in danh_sach_da_nho_tat_ca if item.get("id") in ids_trong_nhom
+            ]
+            da_nho_trong_nhom = len(danh_sach_da_nho)
+
+        tong_tu_loc = len(tu_theo_chu_de)
+        da_hoc_het_chu_de = tong_tu_loc > 0 and da_nho_trong_nhom >= tong_tu_loc
 
         thong_bao = trang_thai.pop("thong_bao", "")
         if thong_bao:
@@ -691,10 +773,13 @@ def trang_chu():
             chu_ky=chu_ky,
             so_da_nho=so_da_nho,
             tong_tu=tong_tu,
-            tong_tu_loc=len(tu_theo_chu_de),
+            tong_tu_loc=tong_tu_loc,
+            da_nho_trong_nhom=da_nho_trong_nhom,
             danh_sach_chu_de=danh_sach_chu_de,
             chu_de_dang_chon=chu_de_dang_chon,
+            nhan_hien_thi_chu_de=nhan_hien_thi_chu_de,
             che_do_1_tu=bool(trang_thai.get("che_do_1_tu", False)),
+            mo_bai_test=bool(trang_thai.get("mo_bai_test", False)),
             danh_sach_da_nho=danh_sach_da_nho,
             da_hoc_het_chu_de=da_hoc_het_chu_de,
             bang_xep_hang=bang_xep_hang,
@@ -707,18 +792,23 @@ def trang_chu():
         danh_sach_tu, trang_thai = _tai_tu_va_trang_thai()
         if danh_sach_tu:
             tu_du_phong = _lay_tu_theo_id_hoac_mac_dinh(danh_sach_tu, trang_thai)
+            da_nho_ids = set(trang_thai.get("da_nho_ids", []))
+            danh_sach_da_nho = [item for item in danh_sach_tu if item.get("id") in da_nho_ids]
             return render_template_string(
                 GIAO_DIEN,
                 tu=tu_du_phong,
                 kha_nang=0.5,
                 chu_ky=1,
-                so_da_nho=0,
+                so_da_nho=len(danh_sach_da_nho),
                 tong_tu=len(danh_sach_tu),
                 tong_tu_loc=len(danh_sach_tu),
+                da_nho_trong_nhom=len(danh_sach_da_nho),
                 danh_sach_chu_de=_lay_danh_sach_chu_de(danh_sach_tu),
                 chu_de_dang_chon="Tất cả",
+                nhan_hien_thi_chu_de="Tất cả",
                 che_do_1_tu=bool(trang_thai.get("che_do_1_tu", False)),
-                danh_sach_da_nho=[],
+                mo_bai_test=bool(trang_thai.get("mo_bai_test", False)),
+                danh_sach_da_nho=danh_sach_da_nho,
                 da_hoc_het_chu_de=False,
                 bang_xep_hang=[],
                 hinh_nen=trang_thai.get("hinh_nen", ""),
@@ -732,11 +822,22 @@ def trang_chu():
 def chon_chu_de():
     try:
         danh_sach_tu, trang_thai = _tai_tu_va_trang_thai()
-        chu_de_moi = request.form.get("chu_de", "Tất cả").strip() or "Tất cả"
-        trang_thai["chu_de_dang_chon"] = chu_de_moi
-        tu_theo_chu_de = _loc_tu_theo_chu_de(danh_sach_tu, chu_de_moi)
+        chu_de_moi = _chuan_hoa_chu_de(request.form.get("chu_de", "Tất cả")) or "Tất cả"
+
+        if _la_muc_loc_rieng(chu_de_moi):
+            trang_thai["chu_de_dang_chon"] = chu_de_moi
+            trang_thai["mo_bai_test"] = True
+            tu_theo_chu_de = _loc_tu_theo_chu_de(danh_sach_tu, chu_de_moi)
+        else:
+            trang_thai["chu_de_dang_chon"] = "Tất cả"
+            trang_thai["mo_bai_test"] = False
+            tu_theo_chu_de = danh_sach_tu
+
         if tu_theo_chu_de and "id" in tu_theo_chu_de[0]:
             trang_thai["tu_hien_tai_id"] = tu_theo_chu_de[0]["id"]
+        else:
+            trang_thai["tu_hien_tai_id"] = None
+
         ghi_json(TEP_TRANG_THAI, trang_thai)
     except Exception as err:
         print(f"[LOI CHON CHU DE] {err}")
@@ -760,7 +861,7 @@ def thao_tac():
         danh_sach_tu, trang_thai = _tai_tu_va_trang_thai()
         if danh_sach_tu:
             giu_che_do_1_tu = bool(trang_thai.get("che_do_1_tu", False))
-            chu_de_dang_chon = trang_thai.get("chu_de_dang_chon", "Tất cả")
+            chu_de_dang_chon = _chuan_hoa_chu_de(trang_thai.get("chu_de_dang_chon")) or "Tất cả"
             tu_theo_chu_de = _loc_tu_theo_chu_de(danh_sach_tu, chu_de_dang_chon)
 
             tu_truoc = _lay_tu_theo_id_hoac_mac_dinh(tu_theo_chu_de, trang_thai)
@@ -781,16 +882,17 @@ def thao_tac():
             except Exception as err:
                 print(f"[CANH BAO cap_nhat_sau_thao_tac] {err}")
 
+            da_nho_ids = trang_thai.get("da_nho_ids", [])
             if da_nho:
                 for item in danh_sach_tu:
                     if item.get("id") == id_truoc:
                         item["so_lan_on"] = int(item.get("so_lan_on", 0)) + 1
-                da_nho_ids = trang_thai.get("da_nho_ids", [])
                 if id_truoc is not None and id_truoc not in da_nho_ids:
                     da_nho_ids.append(id_truoc)
                 trang_thai["da_nho_ids"] = da_nho_ids
                 _chuyen_tu_ke_tiep(tu_theo_chu_de, trang_thai)
             else:
+                trang_thai["da_nho_ids"] = da_nho_ids
                 if id_truoc is not None:
                     trang_thai["tu_hien_tai_id"] = id_truoc
 
@@ -810,14 +912,16 @@ def thao_tac():
 def them_tu_moi():
     try:
         danh_sach_tu, trang_thai = _tai_tu_va_trang_thai()
-        tu = request.form.get("tu", "").strip()
+        tu = _lam_sach_tu_chuoi(request.form.get("tu", "").strip())
         nghia = request.form.get("nghia", "").strip()
-        chu_de = request.form.get("chu_de", "").strip() or "Du lịch"
+        chu_de = _chuan_hoa_chu_de(request.form.get("chu_de", "")) or "Du lịch"
         phien_am = request.form.get("phien_am", "").strip() or ""
-        vi_du = request.form.get("vi_du", "").strip() or f"I used the phrase '{tu}' during my trip."
+        vi_du = _lam_sach_vi_du_chuoi(
+            request.form.get("vi_du", "").strip() or f"I used the phrase '{tu}' during my trip."
+        )
 
         if tu and nghia:
-            max_id = max([int(item.get("id", 0)) for item in danh_sach_tu] + [0])
+            max_id = max([int(item.get("id", 0)) for item in danh_sach_tu if str(item.get("id", "")).isdigit()] + [0])
             tu_moi = {
                 "id": max_id + 1,
                 "chu_de": chu_de,
@@ -829,7 +933,7 @@ def them_tu_moi():
                 "so_lan_on": 0,
             }
             danh_sach_tu.append(tu_moi)
-            trang_thai["chu_de_dang_chon"] = chu_de
+            trang_thai["chu_de_dang_chon"] = chu_de if _la_muc_loc_rieng(chu_de) else "Tất cả"
             trang_thai["tu_hien_tai_id"] = tu_moi["id"]
             trang_thai["thong_bao"] = f"Đã thêm từ '{tu}' ({nghia}) vào chủ đề '{chu_de}'."
             ghi_json(TEP_TU_VUNG, danh_sach_tu)
