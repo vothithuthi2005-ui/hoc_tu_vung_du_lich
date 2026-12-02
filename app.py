@@ -1,6 +1,8 @@
 import json
 import os
 import re
+import threading
+import time
 from datetime import datetime
 from uuid import uuid4
 from flask import Flask, Response, jsonify, make_response, redirect, render_template_string, request, url_for
@@ -30,6 +32,9 @@ TEN_COOKIE_USER = "vocab_user_id"
 VAPID_PUBLIC_KEY = os.environ.get("VAPID_PUBLIC_KEY", "").strip()
 VAPID_PRIVATE_KEY = os.environ.get("VAPID_PRIVATE_KEY", "").strip()
 VAPID_CLAIMS_SUB = os.environ.get("VAPID_CLAIMS_SUB", "mailto:admin@example.com").strip()
+
+_KHOA_NEN = threading.Lock()
+_DA_KHOI_DONG_NEN = False
 
 
 SERVICE_WORKER_JS = """
@@ -382,7 +387,7 @@ GIAO_DIEN = """
       </div>
       <div id="loiNhacHienThi" style="margin-top:2px;">{{ loi_nhac_hoc }}</div>
       <div style="color:#94a3b8; font-size:11px; margin-top:4px;">
-        Mẹo khi tắt màn hình: Ghim web ra màn hình chính & bật thông báo đẩy (iOS 16.4+ / Android).
+        Server tự quét mỗi phút để đẩy thông báo tới giờ nhắc mà không cần mở app.
       </div>
       <div style="margin-top:6px; display:flex; gap:6px; flex-wrap:wrap;">
         <button type="button" class="nut-phu" style="padding:5px 9px; font-size:11px;" onclick="batThongBaoTrinhDuyet()">Bật thông báo nền</button>
@@ -528,7 +533,6 @@ GIAO_DIEN = """
     let cauHoiTest = [];
     let chiSoCau = 0;
     let soCauDung = 0;
-    let lanNhacHomNay = "";
     let swRegistration = null;
 
     function urlBase64ToUint8Array(base64String) {
@@ -771,10 +775,10 @@ GIAO_DIEN = """
           await dangKyServiceWorkerVaPush();
           guiThongBaoHeThong(
             "Nhắc học từ vựng",
-            `Đã bật thông báo! Giờ nhắc: ${GIO_NHAC_HOC}. (Trên iPhone hãy mở qua biểu tượng Màn hình chính để nhận push khi tắt màn hình).`
+            `Đã bật thông báo nền! Server sẽ đẩy thông báo lúc ${GIO_NHAC_HOC} mà không cần mở app.`
           );
         } else {
-          alert("Bạn chưa cấp quyền thông báo; app vẫn sẽ nhắc trên trang khi mở.");
+          alert("Bạn chưa cấp quyền thông báo; hãy bật quyền thông báo trong cài đặt trình duyệt/điện thoại.");
         }
       });
     }
@@ -784,28 +788,7 @@ GIAO_DIEN = """
       guiThongBaoHeThong("Đã đến giờ học từ vựng!", thongDiep);
     }
 
-    function kiemTraGioNhacHoc() {
-      if (!BAT_NHAC_HOC || !GIO_NHAC_HOC) return;
-      const now = new Date();
-      const hh = String(now.getHours()).padStart(2, "0");
-      const mm = String(now.getMinutes()).padStart(2, "0");
-      const currentHM = `${hh}:${mm}`;
-      const todayKey = `${now.toISOString().slice(0, 10)}_${currentHM}`;
-
-      if (currentHM === GIO_NHAC_HOC && lanNhacHomNay !== todayKey) {
-        lanNhacHomNay = todayKey;
-        nhacNgayBayGio();
-      }
-    }
-
     dangKyServiceWorkerVaPush();
-    setInterval(kiemTraGioNhacHoc, 15000);
-    document.addEventListener("visibilitychange", function() {
-      if (document.visibilityState === "visible") {
-        kiemTraGioNhacHoc();
-      }
-    });
-    kiemTraGioNhacHoc();
   </script>
 </body>
 </html>
@@ -1026,6 +1009,61 @@ def gui_push_cho_nguoi_dung(trang_thai, title, body):
         return False
 
 
+def quet_va_gui_nhac_cho_tat_ca_user():
+    """Quét mọi người dùng và gửi push khi tới giờ mà không cần mở app."""
+    now = datetime.now()
+    current_hm = now.strftime("%H:%M")
+    slot_key = f"{now.strftime('%Y-%m-%d')}_{current_hm}"
+    so_da_gui = 0
+
+    if not os.path.isdir(THU_MUC_NGUOI_DUNG):
+        return 0
+
+    for fname in os.listdir(THU_MUC_NGUOI_DUNG):
+        if not fname.startswith("state_") or not fname.endswith(".json"):
+            continue
+        user_id = fname[len("state_"):-len(".json")]
+        tep_state = os.path.join(THU_MUC_NGUOI_DUNG, fname)
+        try:
+            _, trang_thai = _tai_tu_va_trang_thai(user_id)
+            if not bool(trang_thai.get("bat_nhac_hoc", True)):
+                continue
+            gio_nhac = str(trang_thai.get("gio_nhac_hoc") or "").strip()
+            if gio_nhac != current_hm:
+                continue
+            if trang_thai.get("da_gui_push_slot") == slot_key:
+                continue
+
+            loi_nhac = trang_thai.get("loi_nhac_hoc") or "Đã đến giờ học — vào ôn vài từ vựng nhé!"
+            if gui_push_cho_nguoi_dung(trang_thai, "Nhắc học từ vựng du lịch", loi_nhac):
+                trang_thai["da_gui_push_slot"] = slot_key
+                ghi_json(tep_state, trang_thai)
+                so_da_gui += 1
+        except Exception as err:
+            print(f"[LOI QUET NHAC NEN {user_id}] {err}")
+
+    return so_da_gui
+
+
+def _vong_lap_nhac_nen():
+    while True:
+        try:
+            quet_va_gui_nhac_cho_tat_ca_user()
+        except Exception as err:
+            print(f"[LOI VONG LAP NHAC NEN] {err}")
+        time.sleep(30)
+
+
+def khoi_dong_luong_nhac_nen():
+    global _DA_KHOI_DONG_NEN
+    with _KHOA_NEN:
+        if _DA_KHOI_DONG_NEN:
+            return
+        t = threading.Thread(target=_vong_lap_nhac_nen, daemon=True)
+        t.start()
+        _DA_KHOI_DONG_NEN = True
+
+
 @app.route("/sw.js")
 def service_worker():
     resp = Response(SERVICE_WORKER_JS, mimetype="application/javascript")
@@ -1064,8 +1102,15 @@ def dang_ky_push():
         return _gan_cookie_user(resp, user_id)
 
 
+@app.route("/gui-nhac-den-gio", methods=["GET", "POST"])
+def gui_nhac_den_gio():
+    so_da_gui = quet_va_gui_nhac_cho_tat_ca_user()
+    return jsonify({"ok": True, "sent": so_da_gui})
+
+
 @app.route("/")
 def trang_chu():
+    khoi_dong_luong_nhac_nen()
     user_id, _ = _lay_hoac_tao_user_id()
     tep_state = _tep_trang_thai_cua_user(user_id)
     try:
@@ -1400,6 +1445,8 @@ def xem_trang_thai_json():
     resp = make_response(jsonify(json.loads(json.dumps(trang_thai, default=str))))
     return _gan_cookie_user(resp, user_id)
 
+
+khoi_dong_luong_nhac_nen()
 
 if __name__ == "__main__":
     cong = int(os.environ.get("PORT", "5000"))
