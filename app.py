@@ -3,7 +3,7 @@ import os
 import re
 from datetime import datetime
 from uuid import uuid4
-from flask import Flask, jsonify, redirect, render_template_string, request, url_for
+from flask import Flask, jsonify, make_response, redirect, render_template_string, request, url_for
 from model import (
     cap_nhat_sau_thao_tac,
     chuan_hoa_trang_thai,
@@ -19,10 +19,14 @@ app = Flask(__name__)
 THU_MUC_DU_LIEU = os.environ.get("DATA_DIR", ".")
 os.makedirs(THU_MUC_DU_LIEU, exist_ok=True)
 
+THU_MUC_NGUOI_DUNG = os.path.join(THU_MUC_DU_LIEU, "users")
+os.makedirs(THU_MUC_NGUOI_DUNG, exist_ok=True)
+
 TEP_TU_VUNG = os.path.join(THU_MUC_DU_LIEU, "words_travel.json")
-TEP_TRANG_THAI = os.path.join(THU_MUC_DU_LIEU, "state.json")
 THU_MUC_ANH = os.path.join("static", "uploads")
 os.makedirs(THU_MUC_ANH, exist_ok=True)
+
+TEN_COOKIE_USER = "vocab_user_id"
 
 
 GIAO_DIEN = """
@@ -366,6 +370,20 @@ GIAO_DIEN = """
     </form>
 
     <details class="hop-tuy-chinh">
+      <summary>Hồ sơ cá nhân (Tách riêng từng người)</summary>
+      <div style="margin-top:8px; font-size:12px; color:#cbd5e1; line-height:1.5;">
+        <div>Mã người dùng hiện tại: <strong style="color:#6ee7b7;">{{ user_id }}</strong></div>
+        <div style="color:#94a3b8; font-size:11px; margin-top:2px;">
+          Mỗi trình duyệt/người dùng có tiến độ, giờ học và cài đặt riêng biệt.
+        </div>
+        <form method="post" action="{{ url_for('doi_nguoi_dung') }}" style="margin-top:8px;">
+          <input class="truong-nhap" type="text" name="ma_nguoi_dung" placeholder="Nhập mã người dùng (để trống nếu tạo mới)" />
+          <button type="submit" class="nut-luu">Đổi / Tạo hồ sơ người dùng khác</button>
+        </form>
+      </div>
+    </details>
+
+    <details class="hop-tuy-chinh">
       <summary>Cài đặt thời gian rảnh & nhắc học</summary>
       <form method="post" action="{{ url_for('cai_dat_nhac_hoc') }}">
         <label style="display:block; margin-top:8px; font-size:12px; color:#cbd5e1;">
@@ -531,7 +549,6 @@ GIAO_DIEN = """
       const khoi = document.getElementById("khoiBaiTest");
       if (khoi) khoi.open = true;
 
-      // Chỉ kiểm tra đúng số từ có trong chủ đề đang chọn; nếu là Tất cả thì giới hạn tối đa 1000 từ
       const dsCauHoi = tronMang(DU_LIEU_TEST_CHU_DE).slice(0, 1000);
       const nganHangDapAn = DU_LIEU_TEST_CHU_DE.map((x) => x.nghia).filter(Boolean);
 
@@ -707,6 +724,35 @@ GIAO_DIEN = """
 """
 
 
+def _chuan_hoa_user_id(raw_id):
+    if not raw_id:
+        return ""
+    sach = re.sub(r"[^a-zA-Z0-9_-]", "", str(raw_id).strip())
+    return sach[:32]
+
+
+def _lay_hoac_tao_user_id():
+    cookie_id = _chuan_hoa_user_id(request.cookies.get(TEN_COOKIE_USER, ""))
+    if cookie_id:
+        return cookie_id, False
+    return uuid4().hex[:12], True
+
+
+def _tep_trang_thai_cua_user(user_id):
+    return os.path.join(THU_MUC_NGUOI_DUNG, f"state_{user_id}.json")
+
+
+def _gan_cookie_user(response, user_id):
+    response.set_cookie(
+        TEN_COOKIE_USER,
+        user_id,
+        max_age=60 * 60 * 24 * 365,
+        httponly=True,
+        samesite="Lax",
+    )
+    return response
+
+
 def _lam_sach_tu_chuoi(tu):
     if not tu:
         return ""
@@ -724,7 +770,6 @@ def _lam_sach_vi_du_chuoi(vi_du):
 
 
 def _cap_nhat_gio_ranh_tu_dong(trang_thai):
-    """Ghi nhận giờ người dùng vào học và tự cập nhật khung giờ rảnh gợi ý."""
     now = datetime.now()
     gio_hien_tai = now.strftime("%H:00")
     lich_su = trang_thai.get("lich_su_gio_ranh", [])
@@ -735,7 +780,6 @@ def _cap_nhat_gio_ranh_tu_dong(trang_thai):
     lich_su = lich_su[-30:]
     trang_thai["lich_su_gio_ranh"] = lich_su
 
-    # Tìm giờ xuất hiện nhiều nhất làm giờ rảnh
     dem = {}
     for g in lich_su:
         if isinstance(g, str) and re.match(r"^\d{2}:\d{2}$", g):
@@ -746,7 +790,7 @@ def _cap_nhat_gio_ranh_tu_dong(trang_thai):
         trang_thai["gio_nhac_hoc"] = gio_pho_bien
 
 
-def _tai_tu_va_trang_thai():
+def _tai_tu_va_trang_thai(user_id):
     danh_sach_tu_goc = doc_json(TEP_TU_VUNG, [])
     if not isinstance(danh_sach_tu_goc, list):
         danh_sach_tu_goc = []
@@ -765,7 +809,8 @@ def _tai_tu_va_trang_thai():
     valid_ids = [item.get("id") for item in danh_sach_tu if "id" in item]
     valid_set = set(valid_ids)
 
-    trang_thai_goc = doc_json(TEP_TRANG_THAI, {})
+    tep_state = _tep_trang_thai_cua_user(user_id)
+    trang_thai_goc = doc_json(tep_state, {})
     if not isinstance(trang_thai_goc, dict):
         trang_thai_goc = {}
 
@@ -778,6 +823,8 @@ def _tai_tu_va_trang_thai():
         if k not in trang_thai:
             trang_thai[k] = v
 
+    trang_thai["user_id"] = user_id
+
     if chu_de_goc and not (trang_thai.get("chu_de_dang_chon") or "").strip():
         trang_thai["chu_de_dang_chon"] = chu_de_goc
     elif chu_de_goc and chu_de_goc != "Tất cả" and (trang_thai.get("chu_de_dang_chon") or "").strip() in ("", "Tất cả"):
@@ -788,6 +835,11 @@ def _tai_tu_va_trang_thai():
         if tid in valid_set and tid not in da_nho_ids:
             da_nho_ids.append(tid)
     trang_thai["da_nho_ids"] = da_nho_ids
+
+    so_lan_on_map = trang_thai.get("so_lan_on_theo_tu", {})
+    if not isinstance(so_lan_on_map, dict):
+        so_lan_on_map = {}
+    trang_thai["so_lan_on_theo_tu"] = so_lan_on_map
 
     if not (trang_thai.get("chu_de_dang_chon") or "").strip():
         trang_thai["chu_de_dang_chon"] = "Tất cả"
@@ -869,10 +921,13 @@ def _chuyen_tu_ke_tiep(danh_sach_tu, trang_thai):
 
 @app.route("/")
 def trang_chu():
+    user_id, _ = _lay_hoac_tao_user_id()
+    tep_state = _tep_trang_thai_cua_user(user_id)
     try:
-        danh_sach_tu, trang_thai = _tai_tu_va_trang_thai()
+        danh_sach_tu, trang_thai = _tai_tu_va_trang_thai(user_id)
         if not danh_sach_tu:
-            return "Không có dữ liệu từ vựng trong words_travel.json", 400
+            resp = make_response("Không có dữ liệu từ vựng trong words_travel.json", 400)
+            return _gan_cookie_user(resp, user_id)
 
         _cap_nhat_gio_ranh_tu_dong(trang_thai)
 
@@ -894,9 +949,9 @@ def trang_chu():
         tu = tu_hien_tai
 
         try:
-            ghi_json(TEP_TRANG_THAI, trang_thai)
+            ghi_json(tep_state, trang_thai)
         except Exception as err:
-            print(f"[CANH BAO] Khong ghi duoc state.json: {err}")
+            print(f"[CANH BAO] Khong ghi duoc state cua {user_id}: {err}")
 
         moc_hien_tai = thoi_diem_hien_tai()
         bang_xep_hang = []
@@ -913,9 +968,15 @@ def trang_chu():
         bang_xep_hang.sort(key=lambda x: x["kha_nang"])
 
         da_nho_ids = set(trang_thai.get("da_nho_ids", []))
-        danh_sach_da_nho = [
-            item for item in danh_sach_tu if item.get("id") in da_nho_ids
-        ]
+        so_lan_on_map = trang_thai.get("so_lan_on_theo_tu", {})
+        danh_sach_da_nho = []
+        for item in danh_sach_tu:
+            tid = item.get("id")
+            if tid in da_nho_ids:
+                ban_ghi = dict(item)
+                ban_ghi["so_lan_on"] = int(so_lan_on_map.get(str(tid), 0))
+                danh_sach_da_nho.append(ban_ghi)
+
         so_da_nho = len(danh_sach_da_nho)
         tong_tu = len(danh_sach_tu)
 
@@ -927,12 +988,13 @@ def trang_chu():
         thong_bao = trang_thai.pop("thong_bao", "")
         if thong_bao:
             try:
-                ghi_json(TEP_TRANG_THAI, trang_thai)
+                ghi_json(tep_state, trang_thai)
             except Exception:
                 pass
 
-        return render_template_string(
+        html = render_template_string(
             GIAO_DIEN,
+            user_id=user_id,
             tu=tu,
             kha_nang=kha_nang,
             chu_ky=chu_ky,
@@ -954,9 +1016,10 @@ def trang_chu():
             lich_su_gio_ranh=trang_thai.get("lich_su_gio_ranh", [])[-5:],
             thong_bao=thong_bao,
         )
+        return _gan_cookie_user(make_response(html), user_id)
     except Exception as err:
         print(f"[LOI TRANG CHU] {err}")
-        danh_sach_tu, trang_thai = _tai_tu_va_trang_thai()
+        danh_sach_tu, trang_thai = _tai_tu_va_trang_thai(user_id)
         if danh_sach_tu:
             ds_cd = _lay_danh_sach_chu_de(danh_sach_tu)
             cd_hien_tai = _chuan_khop_chu_de(trang_thai.get("chu_de_dang_chon", "Tất cả"), ds_cd)
@@ -964,8 +1027,9 @@ def trang_chu():
             tu_du_phong = _lay_tu_theo_id_hoac_mac_dinh(tu_theo_cd or danh_sach_tu, trang_thai)
             da_nho_ids = set(trang_thai.get("da_nho_ids", []))
             danh_sach_da_nho = [item for item in danh_sach_tu if item.get("id") in da_nho_ids]
-            return render_template_string(
+            html = render_template_string(
                 GIAO_DIEN,
+                user_id=user_id,
                 tu=tu_du_phong,
                 kha_nang=0.5,
                 chu_ky=1,
@@ -987,13 +1051,30 @@ def trang_chu():
                 lich_su_gio_ranh=trang_thai.get("lich_su_gio_ranh", [])[-5:],
                 thong_bao="",
             )
-        return "Lỗi hiển thị dữ liệu từ vựng", 500
+            return _gan_cookie_user(make_response(html), user_id)
+        return _gan_cookie_user(make_response("Lỗi hiển thị dữ liệu từ vựng", 500), user_id)
+
+
+@app.route("/doi-nguoi-dung", methods=["POST"])
+def doi_nguoi_dung():
+    user_id_cu, _ = _lay_hoac_tao_user_id()
+    nhap = _chuan_hoa_user_id(request.form.get("ma_nguoi_dung", ""))
+    user_id_moi = nhap if nhap else uuid4().hex[:12]
+
+    _, trang_thai_moi = _tai_tu_va_trang_thai(user_id_moi)
+    trang_thai_moi["thong_bao"] = f"Đang dùng hồ sơ riêng của mã: {user_id_moi}"
+    ghi_json(_tep_trang_thai_cua_user(user_id_moi), trang_thai_moi)
+
+    resp = make_response(redirect(url_for("trang_chu")))
+    return _gan_cookie_user(resp, user_id_moi if user_id_moi else user_id_cu)
 
 
 @app.route("/cai-dat-nhac-hoc", methods=["POST"])
 def cai_dat_nhac_hoc():
+    user_id, _ = _lay_hoac_tao_user_id()
+    tep_state = _tep_trang_thai_cua_user(user_id)
     try:
-        _, trang_thai = _tai_tu_va_trang_thai()
+        _, trang_thai = _tai_tu_va_trang_thai(user_id)
         gio_moi = (request.form.get("gio_nhac_hoc") or "").strip()
         if re.match(r"^\d{2}:\d{2}$", gio_moi):
             trang_thai["gio_nhac_hoc"] = gio_moi
@@ -1004,17 +1085,19 @@ def cai_dat_nhac_hoc():
 
         trang_thai["tu_dong_gio_ranh"] = request.form.get("tu_dong_gio_ranh") == "1"
         trang_thai["bat_nhac_hoc"] = request.form.get("bat_nhac_hoc") == "1"
-        trang_thai["thong_bao"] = f"Đã lưu lịch nhắc học lúc {trang_thai['gio_nhac_hoc']}."
-        ghi_json(TEP_TRANG_THAI, trang_thai)
+        trang_thai["thong_bao"] = f"Đã lưu lịch nhắc học lúc {trang_thai['gio_nhac_hoc']} cho hồ sơ {user_id}."
+        ghi_json(tep_state, trang_thai)
     except Exception as err:
         print(f"[LOI CAI DAT NHAC HOC] {err}")
-    return redirect(url_for("trang_chu"))
+    return _gan_cookie_user(make_response(redirect(url_for("trang_chu"))), user_id)
 
 
 @app.route("/chon-chu-de", methods=["POST"])
 def chon_chu_de():
+    user_id, _ = _lay_hoac_tao_user_id()
+    tep_state = _tep_trang_thai_cua_user(user_id)
     try:
-        danh_sach_tu, trang_thai = _tai_tu_va_trang_thai()
+        danh_sach_tu, trang_thai = _tai_tu_va_trang_thai(user_id)
         ds_cd = _lay_danh_sach_chu_de(danh_sach_tu)
         chu_de_moi = _chuan_khop_chu_de(
             request.form.get("chu_de", "Tất cả"),
@@ -1024,27 +1107,31 @@ def chon_chu_de():
         tu_theo_chu_de = _loc_tu_theo_chu_de(danh_sach_tu, chu_de_moi)
         if tu_theo_chu_de and "id" in tu_theo_chu_de[0]:
             trang_thai["tu_hien_tai_id"] = tu_theo_chu_de[0]["id"]
-        ghi_json(TEP_TRANG_THAI, trang_thai)
+        ghi_json(tep_state, trang_thai)
     except Exception as err:
         print(f"[LOI CHON CHU DE] {err}")
-    return redirect(url_for("trang_chu"))
+    return _gan_cookie_user(make_response(redirect(url_for("trang_chu"))), user_id)
 
 
 @app.route("/doi-che-do-1-tu", methods=["POST"])
 def doi_che_do_1_tu():
+    user_id, _ = _lay_hoac_tao_user_id()
+    tep_state = _tep_trang_thai_cua_user(user_id)
     try:
-        _, trang_thai = _tai_tu_va_trang_thai()
+        _, trang_thai = _tai_tu_va_trang_thai(user_id)
         trang_thai["che_do_1_tu"] = not bool(trang_thai.get("che_do_1_tu", False))
-        ghi_json(TEP_TRANG_THAI, trang_thai)
+        ghi_json(tep_state, trang_thai)
     except Exception as err:
         print(f"[LOI DOI CHE DO 1 TU] {err}")
-    return redirect(url_for("trang_chu"))
+    return _gan_cookie_user(make_response(redirect(url_for("trang_chu"))), user_id)
 
 
 @app.route("/thao-tac", methods=["POST"])
 def thao_tac():
+    user_id, _ = _lay_hoac_tao_user_id()
+    tep_state = _tep_trang_thai_cua_user(user_id)
     try:
-        danh_sach_tu, trang_thai = _tai_tu_va_trang_thai()
+        danh_sach_tu, trang_thai = _tai_tu_va_trang_thai(user_id)
         if danh_sach_tu:
             _cap_nhat_gio_ranh_tu_dong(trang_thai)
 
@@ -1076,12 +1163,15 @@ def thao_tac():
                 trang_thai["tu_hien_tai_id"] = id_truoc
 
             da_nho_ids = trang_thai.get("da_nho_ids", [])
+            so_lan_on_map = trang_thai.get("so_lan_on_theo_tu", {})
+
             if da_nho:
-                for item in danh_sach_tu:
-                    if item.get("id") == id_truoc:
-                        item["so_lan_on"] = int(item.get("so_lan_on", 0)) + 1
-                if id_truoc is not None and id_truoc not in da_nho_ids:
-                    da_nho_ids.append(id_truoc)
+                if id_truoc is not None:
+                    key_id = str(id_truoc)
+                    so_lan_on_map[key_id] = int(so_lan_on_map.get(key_id, 0)) + 1
+                    if id_truoc not in da_nho_ids:
+                        da_nho_ids.append(id_truoc)
+                trang_thai["so_lan_on_theo_tu"] = so_lan_on_map
                 trang_thai["da_nho_ids"] = da_nho_ids
                 _chuyen_tu_ke_tiep(nhom_hoc, trang_thai)
             else:
@@ -1092,19 +1182,20 @@ def thao_tac():
             trang_thai["che_do_1_tu"] = giu_che_do_1_tu
 
             try:
-                ghi_json(TEP_TU_VUNG, danh_sach_tu)
-                ghi_json(TEP_TRANG_THAI, trang_thai)
+                ghi_json(tep_state, trang_thai)
             except Exception as err:
                 print(f"[CANH BAO ghi_json] {err}")
     except Exception as err:
         print(f"[LOI THAO TAC] {err}")
-    return redirect(url_for("trang_chu"))
+    return _gan_cookie_user(make_response(redirect(url_for("trang_chu"))), user_id)
 
 
 @app.route("/them-tu", methods=["POST"])
 def them_tu_moi():
+    user_id, _ = _lay_hoac_tao_user_id()
+    tep_state = _tep_trang_thai_cua_user(user_id)
     try:
-        danh_sach_tu, trang_thai = _tai_tu_va_trang_thai()
+        danh_sach_tu, trang_thai = _tai_tu_va_trang_thai(user_id)
         tu = _lam_sach_tu_chuoi(request.form.get("tu", "").strip())
         nghia = request.form.get("nghia", "").strip()
         chu_de = request.form.get("chu_de", "").strip() or "Du lịch"
@@ -1130,47 +1221,53 @@ def them_tu_moi():
             trang_thai["tu_hien_tai_id"] = tu_moi["id"]
             trang_thai["thong_bao"] = f"Đã thêm từ '{tu}' ({nghia}) vào chủ đề '{chu_de}'."
             ghi_json(TEP_TU_VUNG, danh_sach_tu)
-            ghi_json(TEP_TRANG_THAI, trang_thai)
+            ghi_json(tep_state, trang_thai)
     except Exception as err:
         print(f"[LOI THEM TU] {err}")
-    return redirect(url_for("trang_chu"))
+    return _gan_cookie_user(make_response(redirect(url_for("trang_chu"))), user_id)
 
 
 @app.route("/doi-anh-nen", methods=["POST"])
 def doi_anh_nen():
+    user_id, _ = _lay_hoac_tao_user_id()
+    tep_state = _tep_trang_thai_cua_user(user_id)
     try:
-        _, trang_thai = _tai_tu_va_trang_thai()
+        _, trang_thai = _tai_tu_va_trang_thai(user_id)
         tep = request.files.get("file_anh")
 
         if tep and tep.filename:
             phan_mo_rong = os.path.splitext(tep.filename)[1].lower()
             if phan_mo_rong in {".png", ".jpg", ".jpeg", ".webp", ".gif"}:
-                ten_tep = f"{uuid4().hex}{phan_mo_rong}"
+                ten_tep = f"{user_id}_{uuid4().hex[:8]}{phan_mo_rong}"
                 duong_dan_luu = os.path.join(THU_MUC_ANH, ten_tep)
                 tep.save(duong_dan_luu)
                 trang_thai["hinh_nen"] = url_for("static", filename=f"uploads/{ten_tep}")
 
-        ghi_json(TEP_TRANG_THAI, trang_thai)
+        ghi_json(tep_state, trang_thai)
     except Exception as err:
         print(f"[LOI DOI ANH NEN] {err}")
-    return redirect(url_for("trang_chu"))
+    return _gan_cookie_user(make_response(redirect(url_for("trang_chu"))), user_id)
 
 
 @app.route("/xoa-anh-nen", methods=["POST"])
 def xoa_anh_nen():
+    user_id, _ = _lay_hoac_tao_user_id()
+    tep_state = _tep_trang_thai_cua_user(user_id)
     try:
-        _, trang_thai = _tai_tu_va_trang_thai()
+        _, trang_thai = _tai_tu_va_trang_thai(user_id)
         trang_thai["hinh_nen"] = ""
-        ghi_json(TEP_TRANG_THAI, trang_thai)
+        ghi_json(tep_state, trang_thai)
     except Exception as err:
         print(f"[LOI XOA ANH NEN] {err}")
-    return redirect(url_for("trang_chu"))
+    return _gan_cookie_user(make_response(redirect(url_for("trang_chu"))), user_id)
 
 
 @app.route("/trang-thai.json", methods=["GET"])
 def xem_trang_thai_json():
-    _, trang_thai = _tai_tu_va_trang_thai()
-    return jsonify(json.loads(json.dumps(trang_thai, default=str)))
+    user_id, _ = _lay_hoac_tao_user_id()
+    _, trang_thai = _tai_tu_va_trang_thai(user_id)
+    resp = make_response(jsonify(json.loads(json.dumps(trang_thai, default=str))))
+    return _gan_cookie_user(resp, user_id)
 
 
 if __name__ == "__main__":
