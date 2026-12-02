@@ -305,7 +305,7 @@ GIAO_DIEN = """
           type="submit"
           name="chu_de"
           value="{{ cd }}"
-          class="nut-chu-de {% if cd == chu_de_dang_chon %}dang-chon{% endif %}"
+          class="nut-chu-de {% if cd|trim|lower == chu_de_dang_chon|trim|lower %}dang-chon{% endif %}"
         >{{ cd }}</button>
       {% endfor %}
     </form>
@@ -608,6 +608,8 @@ def _tai_tu_va_trang_thai():
         ban_sao = dict(item)
         ban_sao["tu"] = _lam_sach_tu_chuoi(ban_sao.get("tu", ""))
         ban_sao["vi_du"] = _lam_sach_vi_du_chuoi(ban_sao.get("vi_du", ""))
+        if ban_sao.get("chu_de") is not None:
+            ban_sao["chu_de"] = str(ban_sao.get("chu_de")).strip()
         danh_sach_tu.append(ban_sao)
 
     valid_ids = [item.get("id") for item in danh_sach_tu if "id" in item]
@@ -616,6 +618,9 @@ def _tai_tu_va_trang_thai():
     trang_thai_goc = doc_json(TEP_TRANG_THAI, {})
     if not isinstance(trang_thai_goc, dict):
         trang_thai_goc = {}
+
+    chu_de_goc = (trang_thai_goc.get("chu_de_dang_chon") or "").strip()
+
     trang_thai = chuan_hoa_trang_thai(trang_thai_goc)
     if not isinstance(trang_thai, dict):
         trang_thai = {}
@@ -623,13 +628,19 @@ def _tai_tu_va_trang_thai():
         if k not in trang_thai:
             trang_thai[k] = v
 
+    # Luôn giữ lại chủ đề đã chọn từ state.json gốc nếu chuan_hoa_trang_thai không trả về
+    if chu_de_goc and not (trang_thai.get("chu_de_dang_chon") or "").strip():
+        trang_thai["chu_de_dang_chon"] = chu_de_goc
+    elif chu_de_goc and chu_de_goc != "Tất cả" and (trang_thai.get("chu_de_dang_chon") or "").strip() in ("", "Tất cả"):
+        trang_thai["chu_de_dang_chon"] = chu_de_goc
+
     da_nho_ids = []
     for tid in trang_thai.get("da_nho_ids", []):
         if tid in valid_set and tid not in da_nho_ids:
             da_nho_ids.append(tid)
     trang_thai["da_nho_ids"] = da_nho_ids
 
-    if not trang_thai.get("chu_de_dang_chon"):
+    if not (trang_thai.get("chu_de_dang_chon") or "").strip():
         trang_thai["chu_de_dang_chon"] = "Tất cả"
 
     trang_thai["che_do_1_tu"] = bool(trang_thai.get("che_do_1_tu", False))
@@ -639,17 +650,33 @@ def _tai_tu_va_trang_thai():
 
 def _lay_danh_sach_chu_de(danh_sach_tu):
     chu_de_co_san = []
+    da_co = {"tất cả"}
     for item in danh_sach_tu:
         cd = (item.get("chu_de") or "").strip()
-        if cd and cd not in chu_de_co_san:
+        if cd and cd.lower() not in da_co:
+            da_co.add(cd.lower())
             chu_de_co_san.append(cd)
     return ["Tất cả"] + chu_de_co_san
 
 
+def _chuan_khop_chu_de(chu_de_dang_chon, danh_sach_chu_de):
+    cd_chuan = (chu_de_dang_chon or "").strip()
+    if not cd_chuan or cd_chuan.lower() == "tất cả":
+        return "Tất cả"
+    for cd in danh_sach_chu_de:
+        if cd.strip().lower() == cd_chuan.lower():
+            return cd
+    return "Tất cả"
+
+
 def _loc_tu_theo_chu_de(danh_sach_tu, chu_de_dang_chon):
-    if not chu_de_dang_chon or chu_de_dang_chon == "Tất cả":
+    cd_chuan = (chu_de_dang_chon or "").strip()
+    if not cd_chuan or cd_chuan.lower() == "tất cả":
         return danh_sach_tu
-    ket_qua = [item for item in danh_sach_tu if (item.get("chu_de") or "").strip() == chu_de_dang_chon]
+    ket_qua = [
+        item for item in danh_sach_tu
+        if (item.get("chu_de") or "").strip().lower() == cd_chuan.lower()
+    ]
     return ket_qua if ket_qua else danh_sach_tu
 
 
@@ -684,10 +711,11 @@ def trang_chu():
             return "Không có dữ liệu từ vựng trong words_travel.json", 400
 
         danh_sach_chu_de = _lay_danh_sach_chu_de(danh_sach_tu)
-        chu_de_dang_chon = trang_thai.get("chu_de_dang_chon", "Tất cả")
-        if chu_de_dang_chon not in danh_sach_chu_de:
-            chu_de_dang_chon = "Tất cả"
-            trang_thai["chu_de_dang_chon"] = "Tất cả"
+        chu_de_dang_chon = _chuan_khop_chu_de(
+            trang_thai.get("chu_de_dang_chon", "Tất cả"),
+            danh_sach_chu_de,
+        )
+        trang_thai["chu_de_dang_chon"] = chu_de_dang_chon
 
         tu_theo_chu_de = _loc_tu_theo_chu_de(danh_sach_tu, chu_de_dang_chon)
         tu_hien_tai = _lay_tu_theo_id_hoac_mac_dinh(tu_theo_chu_de, trang_thai)
@@ -757,6 +785,8 @@ def trang_chu():
         print(f"[LOI TRANG CHU] {err}")
         danh_sach_tu, trang_thai = _tai_tu_va_trang_thai()
         if danh_sach_tu:
+            ds_cd = _lay_danh_sach_chu_de(danh_sach_tu)
+            cd_hien_tai = _chuan_khop_chu_de(trang_thai.get("chu_de_dang_chon", "Tất cả"), ds_cd)
             tu_du_phong = _lay_tu_theo_id_hoac_mac_dinh(danh_sach_tu, trang_thai)
             da_nho_ids = set(trang_thai.get("da_nho_ids", []))
             danh_sach_da_nho = [item for item in danh_sach_tu if item.get("id") in da_nho_ids]
@@ -768,8 +798,8 @@ def trang_chu():
                 so_da_nho=len(danh_sach_da_nho),
                 tong_tu=len(danh_sach_tu),
                 tong_tu_loc=len(danh_sach_tu),
-                danh_sach_chu_de=_lay_danh_sach_chu_de(danh_sach_tu),
-                chu_de_dang_chon="Tất cả",
+                danh_sach_chu_de=ds_cd,
+                chu_de_dang_chon=cd_hien_tai,
                 che_do_1_tu=bool(trang_thai.get("che_do_1_tu", False)),
                 danh_sach_da_nho=danh_sach_da_nho,
                 da_hoc_het_chu_de=False,
@@ -785,7 +815,11 @@ def trang_chu():
 def chon_chu_de():
     try:
         danh_sach_tu, trang_thai = _tai_tu_va_trang_thai()
-        chu_de_moi = request.form.get("chu_de", "Tất cả").strip() or "Tất cả"
+        ds_cd = _lay_danh_sach_chu_de(danh_sach_tu)
+        chu_de_moi = _chuan_khop_chu_de(
+            request.form.get("chu_de", "Tất cả"),
+            ds_cd,
+        )
         trang_thai["chu_de_dang_chon"] = chu_de_moi
         tu_theo_chu_de = _loc_tu_theo_chu_de(danh_sach_tu, chu_de_moi)
         if tu_theo_chu_de and "id" in tu_theo_chu_de[0]:
@@ -834,7 +868,7 @@ def thao_tac():
             except Exception as err:
                 print(f"[CANH BAO cap_nhat_sau_thao_tac] {err}")
 
-            # Đảm bảo thuật toán trong model.py không làm đổi từ khi chưa bấm "Đã nhớ"
+            trang_thai["chu_de_dang_chon"] = chu_de_dang_chon
             if id_truoc is not None:
                 trang_thai["tu_hien_tai_id"] = id_truoc
 
@@ -848,7 +882,6 @@ def thao_tac():
                 trang_thai["da_nho_ids"] = da_nho_ids
                 _chuyen_tu_ke_tiep(tu_theo_chu_de, trang_thai)
             else:
-                # Chưa nhớ: giữ nguyên danh sách từ đã nhớ/đã ôn và giữ nguyên từ hiện tại
                 trang_thai["da_nho_ids"] = da_nho_ids
                 if id_truoc is not None:
                     trang_thai["tu_hien_tai_id"] = id_truoc
