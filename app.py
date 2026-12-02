@@ -3,7 +3,7 @@ import os
 import re
 from datetime import datetime
 from uuid import uuid4
-from flask import Flask, jsonify, make_response, redirect, render_template_string, request, url_for
+from flask import Flask, Response, jsonify, make_response, redirect, render_template_string, request, url_for
 from model import (
     cap_nhat_sau_thao_tac,
     chuan_hoa_trang_thai,
@@ -27,6 +27,51 @@ THU_MUC_ANH = os.path.join("static", "uploads")
 os.makedirs(THU_MUC_ANH, exist_ok=True)
 
 TEN_COOKIE_USER = "vocab_user_id"
+VAPID_PUBLIC_KEY = os.environ.get("VAPID_PUBLIC_KEY", "").strip()
+VAPID_PRIVATE_KEY = os.environ.get("VAPID_PRIVATE_KEY", "").strip()
+VAPID_CLAIMS_SUB = os.environ.get("VAPID_CLAIMS_SUB", "mailto:admin@example.com").strip()
+
+
+SERVICE_WORKER_JS = """
+self.addEventListener("push", function(event) {
+  let payload = {
+    title: "Nhắc học từ vựng du lịch",
+    body: "Đã đến giờ học — vào ôn vài từ vựng nhé!"
+  };
+  if (event.data) {
+    try {
+      const parsed = event.data.json();
+      payload.title = parsed.title || payload.title;
+      payload.body = parsed.body || payload.body;
+    } catch (e) {
+      payload.body = event.data.text() || payload.body;
+    }
+  }
+  event.waitUntil(
+    self.registration.showNotification(payload.title, {
+      body: payload.body,
+      vibrate: [200, 100, 200],
+      tag: "vocab-study-reminder",
+      renotify: true
+    })
+  );
+});
+
+self.addEventListener("notificationclick", function(event) {
+  event.notification.close();
+  event.waitUntil(
+    clients.matchAll({ type: "window", includeUncontrolled: true }).then(function(clientList) {
+      for (let i = 0; i < clientList.length; i++) {
+        const client = clientList[i];
+        if ("focus" in client) return client.focus();
+      }
+      if (clients.openWindow) {
+        return clients.openWindow("/");
+      }
+    })
+  );
+});
+"""
 
 
 GIAO_DIEN = """
@@ -37,6 +82,7 @@ GIAO_DIEN = """
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="mobile-web-app-capable" content="yes" />
+  <link rel="manifest" href="{{ url_for('manifest_json') }}" />
   <title>Học Từ Vựng Du Lịch</title>
   <style>
 - { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif; }
@@ -335,8 +381,11 @@ GIAO_DIEN = """
         {% if tu_dong_gio_ranh %}<span style="color:#6ee7b7;">(Tự nhận giờ rảnh)</span>{% endif %}
       </div>
       <div id="loiNhacHienThi" style="margin-top:2px;">{{ loi_nhac_hoc }}</div>
+      <div style="color:#94a3b8; font-size:11px; margin-top:4px;">
+        Mẹo khi tắt màn hình: Ghim web ra màn hình chính & bật thông báo đẩy (iOS 16.4+ / Android).
+      </div>
       <div style="margin-top:6px; display:flex; gap:6px; flex-wrap:wrap;">
-        <button type="button" class="nut-phu" style="padding:5px 9px; font-size:11px;" onclick="batThongBaoTrinhDuyet()">Bật thông báo đẩy</button>
+        <button type="button" class="nut-phu" style="padding:5px 9px; font-size:11px;" onclick="batThongBaoTrinhDuyet()">Bật thông báo nền</button>
         <button type="button" class="nut-phu" style="padding:5px 9px; font-size:11px;" onclick="nhacNgayBayGio()">Nhắc thử ngay</button>
       </div>
     </div>
@@ -404,7 +453,7 @@ GIAO_DIEN = """
     <details class="hop-tuy-chinh">
       <summary>Ghim ra màn hình chính điện thoại</summary>
       <div style="margin-top:8px; font-size:12px; color:#cbd5e1; line-height:1.5;">
-        <div>• <strong>iPhone (Safari):</strong> bấm biểu tượng <em>Chia sẻ</em> → chọn <em>Thêm vào MH chính</em>.</div>
+        <div>• <strong>iPhone (Safari):</strong> bấm biểu tượng <em>Chia sẻ</em> → chọn <em>Thêm vào MH chính</em>, sau đó mở app từ màn hình chính để nhận thông báo khi tắt màn hình.</div>
         <div>• <strong>Android (Chrome / Cốc Cốc):</strong> bấm dấu <em>⋮</em> → chọn <em>Thêm vào màn hình chính</em>.</div>
         <div style="margin-top:4px; color:#93c5fd;">Tip: Bật <em>Gọn 1 từ (Màn hình chính)</em> ở trên để mở màn hình chính chỉ tập trung đúng 1 từ.</div>
       </div>
@@ -474,11 +523,45 @@ GIAO_DIEN = """
     const LOI_NHAC_HOC = {{ loi_nhac_hoc | tojson }};
     const BAT_NHAC_HOC = {{ 'true' if bat_nhac_hoc else 'false' }};
     const TU_HIEU_UNG = {{ tu.tu | tojson }};
+    const VAPID_PUBLIC_KEY = {{ vapid_public_key | tojson }};
 
     let cauHoiTest = [];
     let chiSoCau = 0;
     let soCauDung = 0;
     let lanNhacHomNay = "";
+    let swRegistration = null;
+
+    function urlBase64ToUint8Array(base64String) {
+      const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
+      const base64 = (base64String + padding).replace(/-/g, "+").replace(/_/g, "/");
+      const rawData = window.atob(base64);
+      const outputArray = new Uint8Array(rawData.length);
+      for (let i = 0; i < rawData.length; ++i) {
+        outputArray[i] = rawData.charCodeAt(i);
+      }
+      return outputArray;
+    }
+
+    async function dangKyServiceWorkerVaPush() {
+      if (!("serviceWorker" in navigator)) return;
+      try {
+        swRegistration = await navigator.serviceWorker.register("/sw.js", { scope: "/" });
+        if ("PushManager" in window && Notification.permission === "granted" && VAPID_PUBLIC_KEY) {
+          let sub = await swRegistration.pushManager.getSubscription();
+          if (!sub) {
+            sub = await swRegistration.pushManager.subscribe({
+              userVisibleOnly: true,
+              applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY)
+            });
+          }
+          await fetch("/dang-ky-push", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ subscription: sub })
+          });
+        }
+      } catch (e) {}
+    }
 
     function lamSachTuDeDoc(chu) {
       if (!chu) return "";
@@ -656,7 +739,7 @@ GIAO_DIEN = """
       hienThiCauHoi();
     }
 
-    function guiThongBaoHeThong(tieuDe, noiDung) {
+    async function guiThongBaoHeThong(tieuDe, noiDung) {
       const banner = document.getElementById("bannerNhacHoc");
       const loiEl = document.getElementById("loiNhacHienThi");
       if (banner) banner.classList.add("den-gio");
@@ -664,21 +747,34 @@ GIAO_DIEN = """
 
       if ("Notification" in window && Notification.permission === "granted") {
         try {
-          new Notification(tieuDe, { body: noiDung });
+          if (swRegistration && swRegistration.showNotification) {
+            await swRegistration.showNotification(tieuDe, {
+              body: noiDung,
+              vibrate: [200, 100, 200],
+              tag: "vocab-study-reminder",
+              renotify: true
+            });
+          } else {
+            new Notification(tieuDe, { body: noiDung });
+          }
         } catch (e) {}
       }
     }
 
     function batThongBaoTrinhDuyet() {
       if (!("Notification" in window)) {
-        alert("Trình duyệt này chưa hỗ trợ thông báo đẩy, app vẫn sẽ nhắc trực tiếp trên màn hình.");
+        alert("Trình duyệt này chưa hỗ trợ thông báo, app vẫn sẽ nhắc trực tiếp trên màn hình.");
         return;
       }
-      Notification.requestPermission().then((perm) => {
+      Notification.requestPermission().then(async (perm) => {
         if (perm === "granted") {
-          guiThongBaoHeThong("Nhắc học từ vựng", `Đã bật thông báo! App sẽ nhắc bạn vào lúc ${GIO_NHAC_HOC}.`);
+          await dangKyServiceWorkerVaPush();
+          guiThongBaoHeThong(
+            "Nhắc học từ vựng",
+            `Đã bật thông báo! Giờ nhắc: ${GIO_NHAC_HOC}. (Trên iPhone hãy mở qua biểu tượng Màn hình chính để nhận push khi tắt màn hình).`
+          );
         } else {
-          alert("Bạn chưa cấp quyền thông báo trên trình duyệt; app vẫn sẽ nhắc trên trang khi mở.");
+          alert("Bạn chưa cấp quyền thông báo; app vẫn sẽ nhắc trên trang khi mở.");
         }
       });
     }
@@ -702,7 +798,13 @@ GIAO_DIEN = """
       }
     }
 
+    dangKyServiceWorkerVaPush();
     setInterval(kiemTraGioNhacHoc, 15000);
+    document.addEventListener("visibilitychange", function() {
+      if (document.visibilityState === "visible") {
+        kiemTraGioNhacHoc();
+      }
+    });
     kiemTraGioNhacHoc();
   </script>
 </body>
@@ -905,6 +1007,63 @@ def _chuyen_tu_ke_tiep(danh_sach_tu, trang_thai):
     trang_thai["tu_hien_tai_id"] = ids[idx]
 
 
+def gui_push_cho_nguoi_dung(trang_thai, title, body):
+    sub = trang_thai.get("push_subscription")
+    if not sub or not VAPID_PRIVATE_KEY or not VAPID_PUBLIC_KEY:
+        return False
+    try:
+        from pywebpush import webpush
+
+        webpush(
+            subscription_info=sub,
+            data=json.dumps({"title": title, "body": body}, ensure_ascii=False),
+            vapid_private_key=VAPID_PRIVATE_KEY,
+            vapid_claims={"sub": VAPID_CLAIMS_SUB},
+        )
+        return True
+    except Exception as err:
+        print(f"[CANH BAO WEB PUSH] {err}")
+        return False
+
+
+@app.route("/sw.js")
+def service_worker():
+    resp = Response(SERVICE_WORKER_JS, mimetype="application/javascript")
+    resp.headers["Service-Worker-Allowed"] = "/"
+    return resp
+
+
+@app.route("/manifest.json")
+def manifest_json():
+    data = {
+        "name": "Học Từ Vựng Du Lịch",
+        "short_name": "Từ Vựng",
+        "start_url": "/",
+        "display": "standalone",
+        "background_color": "#0f172a",
+        "theme_color": "#0f172a",
+    }
+    return jsonify(data)
+
+
+@app.route("/dang-ky-push", methods=["POST"])
+def dang_ky_push():
+    user_id, _ = _lay_hoac_tao_user_id()
+    tep_state = _tep_trang_thai_cua_user(user_id)
+    try:
+        _, trang_thai = _tai_tu_va_trang_thai(user_id)
+        payload = request.get_json(silent=True) or {}
+        sub = payload.get("subscription")
+        if isinstance(sub, dict) and sub.get("endpoint"):
+            trang_thai["push_subscription"] = sub
+            ghi_json(tep_state, trang_thai)
+        resp = make_response(jsonify({"ok": True}))
+        return _gan_cookie_user(resp, user_id)
+    except Exception as err:
+        resp = make_response(jsonify({"ok": False, "error": str(err)}), 500)
+        return _gan_cookie_user(resp, user_id)
+
+
 @app.route("/")
 def trang_chu():
     user_id, _ = _lay_hoac_tao_user_id()
@@ -999,6 +1158,7 @@ def trang_chu():
             bat_nhac_hoc=bool(trang_thai.get("bat_nhac_hoc", True)),
             tu_dong_gio_ranh=bool(trang_thai.get("tu_dong_gio_ranh", True)),
             lich_su_gio_ranh=trang_thai.get("lich_su_gio_ranh", [])[-5:],
+            vapid_public_key=VAPID_PUBLIC_KEY,
             thong_bao=thong_bao,
         )
         return _gan_cookie_user(make_response(html), user_id)
@@ -1033,6 +1193,7 @@ def trang_chu():
                 bat_nhac_hoc=bool(trang_thai.get("bat_nhac_hoc", True)),
                 tu_dong_gio_ranh=bool(trang_thai.get("tu_dong_gio_ranh", True)),
                 lich_su_gio_ranh=trang_thai.get("lich_su_gio_ranh", [])[-5:],
+                vapid_public_key=VAPID_PUBLIC_KEY,
                 thong_bao="",
             )
             return _gan_cookie_user(make_response(html), user_id)
