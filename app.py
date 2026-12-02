@@ -1,3 +1,4 @@
+import base64
 import json
 import os
 import re
@@ -25,16 +26,57 @@ THU_MUC_NGUOI_DUNG = os.path.join(THU_MUC_DU_LIEU, "users")
 os.makedirs(THU_MUC_NGUOI_DUNG, exist_ok=True)
 
 TEP_TU_VUNG = os.path.join(THU_MUC_DU_LIEU, "words_travel.json")
+TEP_VAPID = os.path.join(THU_MUC_DU_LIEU, "vapid_keys.json")
 THU_MUC_ANH = os.path.join("static", "uploads")
 os.makedirs(THU_MUC_ANH, exist_ok=True)
 
 TEN_COOKIE_USER = "vocab_user_id"
-VAPID_PUBLIC_KEY = os.environ.get("VAPID_PUBLIC_KEY", "").strip()
-VAPID_PRIVATE_KEY = os.environ.get("VAPID_PRIVATE_KEY", "").strip()
 VAPID_CLAIMS_SUB = os.environ.get("VAPID_CLAIMS_SUB", "mailto:admin@example.com").strip()
 
 _KHOA_NEN = threading.Lock()
+_KHOA_VAPID = threading.Lock()
 _DA_KHOI_DONG_NEN = False
+
+
+def _b64url_no_pad(raw_bytes):
+    return base64.urlsafe_b64encode(raw_bytes).decode("utf-8").rstrip("=")
+
+
+def _tai_hoac_tao_vapid_keys():
+    env_pub = os.environ.get("VAPID_PUBLIC_KEY", "").strip()
+    env_priv = os.environ.get("VAPID_PRIVATE_KEY", "").strip()
+    if env_pub and env_priv:
+        return env_pub, env_priv
+
+    with _KHOA_VAPID:
+        saved = doc_json(TEP_VAPID, {})
+        if isinstance(saved, dict) and saved.get("public_key") and saved.get("private_key"):
+            return saved["public_key"].strip(), saved["private_key"].strip()
+
+        try:
+            from cryptography.hazmat.primitives import serialization
+            from cryptography.hazmat.primitives.asymmetric import ec
+
+            private_key = ec.generate_private_key(ec.SECP256R1())
+            priv_der = private_key.private_bytes(
+                encoding=serialization.Encoding.DER,
+                format=serialization.PrivateFormat.PKCS8,
+                encryption_algorithm=serialization.NoEncryption(),
+            )
+            pub_raw = private_key.public_key().public_bytes(
+                encoding=serialization.Encoding.X962,
+                format=serialization.PublicFormat.UncompressedPoint,
+            )
+            pub_b64 = _b64url_no_pad(pub_raw)
+            priv_b64 = _b64url_no_pad(priv_der)
+            ghi_json(TEP_VAPID, {"public_key": pub_b64, "private_key": priv_b64})
+            return pub_b64, priv_b64
+        except Exception as err:
+            print(f"[CANH BAO TAO VAPID] {err}")
+            return "", ""
+
+
+VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY = _tai_hoac_tao_vapid_keys()
 
 
 SERVICE_WORKER_JS = """
@@ -386,8 +428,8 @@ GIAO_DIEN = """
         {% if tu_dong_gio_ranh %}<span style="color:#6ee7b7;">(Tự nhận giờ rảnh)</span>{% endif %}
       </div>
       <div id="loiNhacHienThi" style="margin-top:2px;">{{ loi_nhac_hoc }}</div>
-      <div style="color:#94a3b8; font-size:11px; margin-top:4px;">
-        Server tự quét mỗi phút để đẩy thông báo tới giờ nhắc mà không cần mở app.
+      <div id="trangThaiPushHienThi" style="color:#94a3b8; font-size:11px; margin-top:4px;">
+        Đang kiểm tra trạng thái thông báo nền...
       </div>
       <div style="margin-top:6px; display:flex; gap:6px; flex-wrap:wrap;">
         <button type="button" class="nut-phu" style="padding:5px 9px; font-size:11px;" onclick="batThongBaoTrinhDuyet()">Bật thông báo nền</button>
@@ -535,6 +577,11 @@ GIAO_DIEN = """
     let soCauDung = 0;
     let swRegistration = null;
 
+    function capNhatDongTrangThaiPush(text) {
+      const el = document.getElementById("trangThaiPushHienThi");
+      if (el) el.innerText = text;
+    }
+
     function urlBase64ToUint8Array(base64String) {
       const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
       const base64 = (base64String + padding).replace(/-/g, "+").replace(/_/g, "/");
@@ -547,24 +594,49 @@ GIAO_DIEN = """
     }
 
     async function dangKyServiceWorkerVaPush() {
-      if (!("serviceWorker" in navigator)) return;
+      if (!("serviceWorker" in navigator)) {
+        capNhatDongTrangThaiPush("Trình duyệt không hỗ trợ Service Worker đẩy nền.");
+        return false;
+      }
       try {
         swRegistration = await navigator.serviceWorker.register("/sw.js", { scope: "/" });
-        if ("PushManager" in window && Notification.permission === "granted" && VAPID_PUBLIC_KEY) {
-          let sub = await swRegistration.pushManager.getSubscription();
-          if (!sub) {
-            sub = await swRegistration.pushManager.subscribe({
-              userVisibleOnly: true,
-              applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY)
-            });
-          }
-          await fetch("/dang-ky-push", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ subscription: sub })
+        await navigator.serviceWorker.ready;
+        if (!("PushManager" in window)) {
+          capNhatDongTrangThaiPush("Trình duyệt chưa hỗ trợ PushManager nền.");
+          return false;
+        }
+        if (Notification.permission !== "granted") {
+          capNhatDongTrangThaiPush("Chưa cấp quyền thông báo — bấm 'Bật thông báo nền'.");
+          return false;
+        }
+        if (!VAPID_PUBLIC_KEY) {
+          capNhatDongTrangThaiPush("Thiếu VAPID public key trên server.");
+          return false;
+        }
+
+        let sub = await swRegistration.pushManager.getSubscription();
+        if (!sub) {
+          sub = await swRegistration.pushManager.subscribe({
+            userVisibleOnly: true,
+            applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY)
           });
         }
-      } catch (e) {}
+        const res = await fetch("/dang-ky-push", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ subscription: sub })
+        });
+        const data = await res.json();
+        if (data && data.ok) {
+          capNhatDongTrangThaiPush("Đã đăng ký đẩy nền với server (không cần mở app tới giờ).");
+          return true;
+        }
+        capNhatDongTrangThaiPush("Đăng ký push chưa thành công — thử bấm 'Bật thông báo nền' lại.");
+        return false;
+      } catch (e) {
+        capNhatDongTrangThaiPush("Lỗi đăng ký push nền (nếu dùng iPhone hãy mở từ Màn hình chính).");
+        return false;
+      }
     }
 
     function lamSachTuDeDoc(chu) {
@@ -767,15 +839,17 @@ GIAO_DIEN = """
 
     function batThongBaoTrinhDuyet() {
       if (!("Notification" in window)) {
-        alert("Trình duyệt này chưa hỗ trợ thông báo, app vẫn sẽ nhắc trực tiếp trên màn hình.");
+        alert("Trình duyệt này chưa hỗ trợ thông báo.");
         return;
       }
       Notification.requestPermission().then(async (perm) => {
         if (perm === "granted") {
-          await dangKyServiceWorkerVaPush();
+          const ok = await dangKyServiceWorkerVaPush();
           guiThongBaoHeThong(
             "Nhắc học từ vựng",
-            `Đã bật thông báo nền! Server sẽ đẩy thông báo lúc ${GIO_NHAC_HOC} mà không cần mở app.`
+            ok
+              ? `Đã bật thông báo nền! Server sẽ gửi thông báo lúc ${GIO_NHAC_HOC} mà không cần mở app.`
+              : `Đã cấp quyền thông báo lúc ${GIO_NHAC_HOC}. (Trên iPhone hãy mở từ Màn hình chính để nhận push nền).`
           );
         } else {
           alert("Bạn chưa cấp quyền thông báo; hãy bật quyền thông báo trong cài đặt trình duyệt/điện thoại.");
@@ -1009,11 +1083,19 @@ def gui_push_cho_nguoi_dung(trang_thai, title, body):
         return False
 
 
+def _da_qua_gio_trong_ngay(gio_nhac_str, now):
+    try:
+        hh, mm = map(int, gio_nhac_str.split(":"))
+        target = now.replace(hour=hh, minute=mm, second=0, microsecond=0)
+        return now >= target
+    except Exception:
+        return False
+
+
 def quet_va_gui_nhac_cho_tat_ca_user():
     """Quét mọi người dùng và gửi push khi tới giờ mà không cần mở app."""
     now = datetime.now()
-    current_hm = now.strftime("%H:%M")
-    slot_key = f"{now.strftime('%Y-%m-%d')}_{current_hm}"
+    today_str = now.strftime("%Y-%m-%d")
     so_da_gui = 0
 
     if not os.path.isdir(THU_MUC_NGUOI_DUNG):
@@ -1029,8 +1111,12 @@ def quet_va_gui_nhac_cho_tat_ca_user():
             if not bool(trang_thai.get("bat_nhac_hoc", True)):
                 continue
             gio_nhac = str(trang_thai.get("gio_nhac_hoc") or "").strip()
-            if gio_nhac != current_hm:
+            if not re.match(r"^\d{2}:\d{2}$", gio_nhac):
                 continue
+            if not _da_qua_gio_trong_ngay(gio_nhac, now):
+                continue
+
+            slot_key = f"{today_str}_{gio_nhac}"
             if trang_thai.get("da_gui_push_slot") == slot_key:
                 continue
 
@@ -1051,7 +1137,7 @@ def _vong_lap_nhac_nen():
             quet_va_gui_nhac_cho_tat_ca_user()
         except Exception as err:
             print(f"[LOI VONG LAP NHAC NEN] {err}")
-        time.sleep(30)
+        time.sleep(20)
 
 
 def khoi_dong_luong_nhac_nen():
@@ -1106,6 +1192,22 @@ def dang_ky_push():
 def gui_nhac_den_gio():
     so_da_gui = quet_va_gui_nhac_cho_tat_ca_user()
     return jsonify({"ok": True, "sent": so_da_gui})
+
+
+@app.route("/trang-thai-push.json", methods=["GET"])
+def trang_thai_push_json():
+    user_id, _ = _lay_hoac_tao_user_id()
+    _, trang_thai = _tai_tu_va_trang_thai(user_id)
+    has_sub = bool(isinstance(trang_thai.get("push_subscription"), dict) and trang_thai["push_subscription"].get("endpoint"))
+    resp = make_response(jsonify({
+        "ok": True,
+        "has_subscription": has_sub,
+        "has_vapid": bool(VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY),
+        "gio_nhac_hoc": trang_thai.get("gio_nhac_hoc"),
+        "bat_nhac_hoc": bool(trang_thai.get("bat_nhac_hoc", True)),
+        "da_gui_push_slot": trang_thai.get("da_gui_push_slot"),
+    }))
+    return _gan_cookie_user(resp, user_id)
 
 
 @app.route("/")
