@@ -1,6 +1,7 @@
 import json
 import os
 import re
+from datetime import datetime
 from uuid import uuid4
 from flask import Flask, jsonify, redirect, render_template_string, request, url_for
 from model import (
@@ -98,6 +99,20 @@ GIAO_DIEN = """
       background: #2563eb;
       border-color: #60a5fa;
       color: #ffffff;
+    }
+    .hop-nhac-hoc {
+      background: rgba(37, 99, 235, 0.16);
+      border: 1px solid rgba(96, 165, 250, 0.4);
+      border-radius: 14px;
+      padding: 10px 12px;
+      margin-bottom: 10px;
+      font-size: 12px;
+      line-height: 1.45;
+    }
+    .hop-nhac-hoc.den-gio {
+      background: rgba(217, 119, 6, 0.25);
+      border-color: #fbbf24;
+      color: #fef3c7;
     }
     .the-tu {
       background: rgba(15, 23, 42, 0.88);
@@ -310,6 +325,18 @@ GIAO_DIEN = """
       {% endfor %}
     </form>
 
+    <div id="bannerNhacHoc" class="hop-nhac-hoc">
+      <div style="font-weight:700; color:#93c5fd;">
+        Nhắc học tự động: <span id="gioNhacHienThi">{{ gio_nhac_hoc }}</span>
+        {% if tu_dong_gio_ranh %}<span style="color:#6ee7b7;">(Tự nhận giờ rảnh)</span>{% endif %}
+      </div>
+      <div id="loiNhacHienThi" style="margin-top:2px;">{{ loi_nhac_hoc }}</div>
+      <div style="margin-top:6px; display:flex; gap:6px; flex-wrap:wrap;">
+        <button type="button" class="nut-phu" style="padding:5px 9px; font-size:11px;" onclick="batThongBaoTrinhDuyet()">Bật thông báo đẩy</button>
+        <button type="button" class="nut-phu" style="padding:5px 9px; font-size:11px;" onclick="nhacNgayBayGio()">Nhắc thử ngay</button>
+      </div>
+    </div>
+
     {% if thong_bao %}
     <div class="thong-bao">{{ thong_bao }}</div>
     {% endif %}
@@ -337,6 +364,38 @@ GIAO_DIEN = """
       <button type="submit" name="ket_qua" value="chua_nho" class="nut-hoc-tiep">Chưa nhớ (Học tiếp)</button>
       <button type="submit" name="ket_qua" value="da_nho" class="nut-da-nho">Đã nhớ (Từ mới)</button>
     </form>
+
+    <details class="hop-tuy-chinh">
+      <summary>Cài đặt thời gian rảnh & nhắc học</summary>
+      <form method="post" action="{{ url_for('cai_dat_nhac_hoc') }}">
+        <label style="display:block; margin-top:8px; font-size:12px; color:#cbd5e1;">
+          Giờ rảnh / giờ nhắc học mỗi ngày (HH:MM):
+        </label>
+        <input class="truong-nhap" type="time" name="gio_nhac_hoc" value="{{ gio_nhac_hoc }}" required />
+
+        <label style="display:block; margin-top:8px; font-size:12px; color:#cbd5e1;">
+          Lời nhắc của app/web:
+        </label>
+        <input class="truong-nhap" type="text" name="loi_nhac_hoc" value="{{ loi_nhac_hoc }}" placeholder="Đã đến giờ rảnh, vào ôn từ vựng du lịch nhé!" />
+
+        <label style="display:flex; align-items:center; gap:8px; margin-top:8px; font-size:12px; color:#e2e8f0;">
+          <input type="checkbox" name="tu_dong_gio_ranh" value="1" {% if tu_dong_gio_ranh %}checked{% endif %} />
+          Tự động cập nhật giờ rảnh theo thời điểm bạn hay vào học
+        </label>
+
+        <label style="display:flex; align-items:center; gap:8px; margin-top:6px; font-size:12px; color:#e2e8f0;">
+          <input type="checkbox" name="bat_nhac_hoc" value="1" {% if bat_nhac_hoc %}checked{% endif %} />
+          Bật chế độ app/web nhắc học tự động
+        </label>
+
+        <button type="submit" class="nut-luu">Lưu lịch nhắc học</button>
+      </form>
+      {% if lich_su_gio_ranh %}
+      <div style="margin-top:8px; font-size:11px; color:#94a3b8;">
+        Khung giờ bạn hay học gần đây: {{ lich_su_gio_ranh | join(", ") }}
+      </div>
+      {% endif %}
+    </details>
 
     <details class="hop-tuy-chinh">
       <summary>Ghim ra màn hình chính điện thoại</summary>
@@ -380,13 +439,13 @@ GIAO_DIEN = """
     </details>
 
     <details class="hop-tuy-chinh" id="khoiBaiTest">
-      <summary>Bài test ({{ tong_tu_loc }} từ)</summary>
+      <summary>Bài test "{{ chu_de_dang_chon }}" ({{ so_cau_test }} từ)</summary>
       <div style="margin-top:8px;">
         <div id="tieuDeTest" style="font-weight:700; color:#a5b4fc; font-size:13px;">
-          Kiểm tra từ vựng trong "{{ chu_de_dang_chon }}"
+          Kiểm tra {{ so_cau_test }} từ trong "{{ chu_de_dang_chon }}"
         </div>
         <div id="noiDungCauHoi" style="margin-top:8px;">
-          <button type="button" class="nut-luu" onclick="batDauTest()">Bắt đầu bài test</button>
+          <button type="button" class="nut-luu" onclick="batDauTest()">Bắt đầu bài test ({{ so_cau_test }} câu)</button>
         </div>
       </div>
     </details>
@@ -406,10 +465,16 @@ GIAO_DIEN = """
   </div>
 
   <script>
-    const DU_LIEU_TEST = {{ danh_sach_test_json | safe }};
+    const DU_LIEU_TEST_CHU_DE = {{ danh_sach_test_json | safe }};
+    const GIO_NHAC_HOC = {{ gio_nhac_hoc | tojson }};
+    const LOI_NHAC_HOC = {{ loi_nhac_hoc | tojson }};
+    const BAT_NHAC_HOC = {{ 'true' if bat_nhac_hoc else 'false' }};
+    const TU_HIEU_UNG = {{ tu.tu | tojson }};
+
     let cauHoiTest = [];
     let chiSoCau = 0;
     let soCauDung = 0;
+    let lanNhacHomNay = "";
 
     function lamSachTuDeDoc(chu) {
       if (!chu) return "";
@@ -462,16 +527,29 @@ GIAO_DIEN = """
     }
 
     function batDauTest() {
-      if (!Array.isArray(DU_LIEU_TEST) || DU_LIEU_TEST.length === 0) return;
+      if (!Array.isArray(DU_LIEU_TEST_CHU_DE) || DU_LIEU_TEST_CHU_DE.length === 0) return;
       const khoi = document.getElementById("khoiBaiTest");
       if (khoi) khoi.open = true;
-      cauHoiTest = tronMang(DU_LIEU_TEST).map((item) => {
+
+      // Chỉ kiểm tra đúng số từ có trong chủ đề đang chọn; nếu là Tất cả thì giới hạn tối đa 1000 từ
+      const dsCauHoi = tronMang(DU_LIEU_TEST_CHU_DE).slice(0, 1000);
+      const nganHangDapAn = DU_LIEU_TEST_CHU_DE.map((x) => x.nghia).filter(Boolean);
+
+      cauHoiTest = dsCauHoi.map((item) => {
         const dapAnDung = item.nghia || "";
         const nhieu = tronMang(
-          DU_LIEU_TEST.filter((x) => x.id !== item.id && x.nghia)
+          DU_LIEU_TEST_CHU_DE.filter((x) => x.id !== item.id && x.nghia)
         )
           .slice(0, 3)
           .map((x) => x.nghia);
+
+        if (nhieu.length < 3) {
+          for (const g of tronMang(nganHangDapAn)) {
+            if (nhieu.length >= 3) break;
+            if (g !== dapAnDung && !nhieu.includes(g)) nhieu.push(g);
+          }
+        }
+
         const luaChon = tronMang([dapAnDung, ...nhieu]);
         return {
           tu: lamSachTuDeDoc(item.tu || ""),
@@ -574,6 +652,55 @@ GIAO_DIEN = """
       chiSoCau += 1;
       hienThiCauHoi();
     }
+
+    function guiThongBaoHeThong(tieuDe, noiDung) {
+      const banner = document.getElementById("bannerNhacHoc");
+      const loiEl = document.getElementById("loiNhacHienThi");
+      if (banner) banner.classList.add("den-gio");
+      if (loiEl) loiEl.innerText = noiDung;
+
+      if ("Notification" in window && Notification.permission === "granted") {
+        try {
+          new Notification(tieuDe, { body: noiDung });
+        } catch (e) {}
+      }
+    }
+
+    function batThongBaoTrinhDuyet() {
+      if (!("Notification" in window)) {
+        alert("Trình duyệt này chưa hỗ trợ thông báo đẩy, app vẫn sẽ nhắc trực tiếp trên màn hình.");
+        return;
+      }
+      Notification.requestPermission().then((perm) => {
+        if (perm === "granted") {
+          guiThongBaoHeThong("Nhắc học từ vựng", `Đã bật thông báo! App sẽ nhắc bạn vào lúc ${GIO_NHAC_HOC}.`);
+        } else {
+          alert("Bạn chưa cấp quyền thông báo trên trình duyệt; app vẫn sẽ nhắc trên trang khi mở.");
+        }
+      });
+    }
+
+    function nhacNgayBayGio() {
+      const thongDiep = `${LOI_NHAC_HOC} (Từ hiện tại: ${TU_HIEU_UNG})`;
+      guiThongBaoHeThong("Đã đến giờ học từ vựng!", thongDiep);
+    }
+
+    function kiemTraGioNhacHoc() {
+      if (!BAT_NHAC_HOC || !GIO_NHAC_HOC) return;
+      const now = new Date();
+      const hh = String(now.getHours()).padStart(2, "0");
+      const mm = String(now.getMinutes()).padStart(2, "0");
+      const currentHM = `${hh}:${mm}`;
+      const todayKey = `${now.toISOString().slice(0, 10)}_${currentHM}`;
+
+      if (currentHM === GIO_NHAC_HOC && lanNhacHomNay !== todayKey) {
+        lanNhacHomNay = todayKey;
+        nhacNgayBayGio();
+      }
+    }
+
+    setInterval(kiemTraGioNhacHoc, 15000);
+    kiemTraGioNhacHoc();
   </script>
 </body>
 </html>
@@ -594,6 +721,29 @@ def _lam_sach_vi_du_chuoi(vi_du):
     sach = re.sub(r"\(Practice card\s*#?\d+\)", "", str(vi_du), flags=re.IGNORECASE)
     sach = re.sub(r"#\d+", "", sach)
     return re.sub(r"\s+", " ", sach).strip()
+
+
+def _cap_nhat_gio_ranh_tu_dong(trang_thai):
+    """Ghi nhận giờ người dùng vào học và tự cập nhật khung giờ rảnh gợi ý."""
+    now = datetime.now()
+    gio_hien_tai = now.strftime("%H:00")
+    lich_su = trang_thai.get("lich_su_gio_ranh", [])
+    if not isinstance(lich_su, list):
+        lich_su = []
+
+    lich_su.append(gio_hien_tai)
+    lich_su = lich_su[-30:]
+    trang_thai["lich_su_gio_ranh"] = lich_su
+
+    # Tìm giờ xuất hiện nhiều nhất làm giờ rảnh
+    dem = {}
+    for g in lich_su:
+        if isinstance(g, str) and re.match(r"^\d{2}:\d{2}$", g):
+            dem[g] = dem.get(g, 0) + 1
+
+    if dem and bool(trang_thai.get("tu_dong_gio_ranh", True)):
+        gio_pho_bien = max(dem.items(), key=lambda x: x[1])[0]
+        trang_thai["gio_nhac_hoc"] = gio_pho_bien
 
 
 def _tai_tu_va_trang_thai():
@@ -628,7 +778,6 @@ def _tai_tu_va_trang_thai():
         if k not in trang_thai:
             trang_thai[k] = v
 
-    # Luôn giữ lại chủ đề đã chọn từ state.json gốc nếu chuan_hoa_trang_thai không trả về
     if chu_de_goc and not (trang_thai.get("chu_de_dang_chon") or "").strip():
         trang_thai["chu_de_dang_chon"] = chu_de_goc
     elif chu_de_goc and chu_de_goc != "Tất cả" and (trang_thai.get("chu_de_dang_chon") or "").strip() in ("", "Tất cả"):
@@ -644,6 +793,21 @@ def _tai_tu_va_trang_thai():
         trang_thai["chu_de_dang_chon"] = "Tất cả"
 
     trang_thai["che_do_1_tu"] = bool(trang_thai.get("che_do_1_tu", False))
+    trang_thai["tu_dong_gio_ranh"] = bool(trang_thai.get("tu_dong_gio_ranh", True))
+    trang_thai["bat_nhac_hoc"] = bool(trang_thai.get("bat_nhac_hoc", True))
+
+    gio_nhac = str(trang_thai.get("gio_nhac_hoc") or "20:00").strip()
+    if not re.match(r"^\d{2}:\d{2}$", gio_nhac):
+        gio_nhac = "20:00"
+    trang_thai["gio_nhac_hoc"] = gio_nhac
+
+    loi_nhac = str(trang_thai.get("loi_nhac_hoc") or "").strip()
+    if not loi_nhac:
+        loi_nhac = "Đã đến khung giờ rảnh của bạn — vào ôn vài từ vựng du lịch nhé!"
+    trang_thai["loi_nhac_hoc"] = loi_nhac
+
+    if not isinstance(trang_thai.get("lich_su_gio_ranh"), list):
+        trang_thai["lich_su_gio_ranh"] = []
 
     return danh_sach_tu, trang_thai
 
@@ -672,12 +836,12 @@ def _chuan_khop_chu_de(chu_de_dang_chon, danh_sach_chu_de):
 def _loc_tu_theo_chu_de(danh_sach_tu, chu_de_dang_chon):
     cd_chuan = (chu_de_dang_chon or "").strip()
     if not cd_chuan or cd_chuan.lower() == "tất cả":
-        return danh_sach_tu
+        return danh_sach_tu[:1000]
     ket_qua = [
         item for item in danh_sach_tu
         if (item.get("chu_de") or "").strip().lower() == cd_chuan.lower()
     ]
-    return ket_qua if ket_qua else danh_sach_tu
+    return ket_qua
 
 
 def _lay_tu_theo_id_hoac_mac_dinh(danh_sach_tu, trang_thai):
@@ -710,6 +874,8 @@ def trang_chu():
         if not danh_sach_tu:
             return "Không có dữ liệu từ vựng trong words_travel.json", 400
 
+        _cap_nhat_gio_ranh_tu_dong(trang_thai)
+
         danh_sach_chu_de = _lay_danh_sach_chu_de(danh_sach_tu)
         chu_de_dang_chon = _chuan_khop_chu_de(
             trang_thai.get("chu_de_dang_chon", "Tất cả"),
@@ -718,11 +884,13 @@ def trang_chu():
         trang_thai["chu_de_dang_chon"] = chu_de_dang_chon
 
         tu_theo_chu_de = _loc_tu_theo_chu_de(danh_sach_tu, chu_de_dang_chon)
-        tu_hien_tai = _lay_tu_theo_id_hoac_mac_dinh(tu_theo_chu_de, trang_thai)
+        nhom_hoc = tu_theo_chu_de if tu_theo_chu_de else danh_sach_tu
+
+        tu_hien_tai = _lay_tu_theo_id_hoac_mac_dinh(nhom_hoc, trang_thai)
         if "id" in tu_hien_tai:
             trang_thai["tu_hien_tai_id"] = tu_hien_tai["id"]
 
-        _, kha_nang, chu_ky = lay_tu_hien_tai(tu_theo_chu_de, trang_thai)
+        _, kha_nang, chu_ky = lay_tu_hien_tai(nhom_hoc, trang_thai)
         tu = tu_hien_tai
 
         try:
@@ -732,7 +900,7 @@ def trang_chu():
 
         moc_hien_tai = thoi_diem_hien_tai()
         bang_xep_hang = []
-        for item in tu_theo_chu_de:
+        for item in nhom_hoc:
             try:
                 kn = tinh_kha_nang_nho(item, moc_hien_tai)
             except Exception:
@@ -752,9 +920,9 @@ def trang_chu():
         tong_tu = len(danh_sach_tu)
 
         da_nho_trong_nhom = sum(
-            1 for item in tu_theo_chu_de if item.get("id") in da_nho_ids
+            1 for item in nhom_hoc if item.get("id") in da_nho_ids
         )
-        da_hoc_het_chu_de = len(tu_theo_chu_de) > 0 and da_nho_trong_nhom >= len(tu_theo_chu_de)
+        da_hoc_het_chu_de = len(nhom_hoc) > 0 and da_nho_trong_nhom >= len(nhom_hoc)
 
         thong_bao = trang_thai.pop("thong_bao", "")
         if thong_bao:
@@ -770,7 +938,7 @@ def trang_chu():
             chu_ky=chu_ky,
             so_da_nho=so_da_nho,
             tong_tu=tong_tu,
-            tong_tu_loc=len(tu_theo_chu_de),
+            so_cau_test=len(tu_theo_chu_de),
             danh_sach_chu_de=danh_sach_chu_de,
             chu_de_dang_chon=chu_de_dang_chon,
             che_do_1_tu=bool(trang_thai.get("che_do_1_tu", False)),
@@ -779,6 +947,11 @@ def trang_chu():
             bang_xep_hang=bang_xep_hang,
             hinh_nen=trang_thai.get("hinh_nen", ""),
             danh_sach_test_json=json.dumps(tu_theo_chu_de, ensure_ascii=False),
+            gio_nhac_hoc=trang_thai.get("gio_nhac_hoc", "20:00"),
+            loi_nhac_hoc=trang_thai.get("loi_nhac_hoc", ""),
+            bat_nhac_hoc=bool(trang_thai.get("bat_nhac_hoc", True)),
+            tu_dong_gio_ranh=bool(trang_thai.get("tu_dong_gio_ranh", True)),
+            lich_su_gio_ranh=trang_thai.get("lich_su_gio_ranh", [])[-5:],
             thong_bao=thong_bao,
         )
     except Exception as err:
@@ -787,7 +960,8 @@ def trang_chu():
         if danh_sach_tu:
             ds_cd = _lay_danh_sach_chu_de(danh_sach_tu)
             cd_hien_tai = _chuan_khop_chu_de(trang_thai.get("chu_de_dang_chon", "Tất cả"), ds_cd)
-            tu_du_phong = _lay_tu_theo_id_hoac_mac_dinh(danh_sach_tu, trang_thai)
+            tu_theo_cd = _loc_tu_theo_chu_de(danh_sach_tu, cd_hien_tai)
+            tu_du_phong = _lay_tu_theo_id_hoac_mac_dinh(tu_theo_cd or danh_sach_tu, trang_thai)
             da_nho_ids = set(trang_thai.get("da_nho_ids", []))
             danh_sach_da_nho = [item for item in danh_sach_tu if item.get("id") in da_nho_ids]
             return render_template_string(
@@ -797,7 +971,7 @@ def trang_chu():
                 chu_ky=1,
                 so_da_nho=len(danh_sach_da_nho),
                 tong_tu=len(danh_sach_tu),
-                tong_tu_loc=len(danh_sach_tu),
+                so_cau_test=len(tu_theo_cd),
                 danh_sach_chu_de=ds_cd,
                 chu_de_dang_chon=cd_hien_tai,
                 che_do_1_tu=bool(trang_thai.get("che_do_1_tu", False)),
@@ -805,10 +979,36 @@ def trang_chu():
                 da_hoc_het_chu_de=False,
                 bang_xep_hang=[],
                 hinh_nen=trang_thai.get("hinh_nen", ""),
-                danh_sach_test_json=json.dumps(danh_sach_tu, ensure_ascii=False),
+                danh_sach_test_json=json.dumps(tu_theo_cd, ensure_ascii=False),
+                gio_nhac_hoc=trang_thai.get("gio_nhac_hoc", "20:00"),
+                loi_nhac_hoc=trang_thai.get("loi_nhac_hoc", ""),
+                bat_nhac_hoc=bool(trang_thai.get("bat_nhac_hoc", True)),
+                tu_dong_gio_ranh=bool(trang_thai.get("tu_dong_gio_ranh", True)),
+                lich_su_gio_ranh=trang_thai.get("lich_su_gio_ranh", [])[-5:],
                 thong_bao="",
             )
         return "Lỗi hiển thị dữ liệu từ vựng", 500
+
+
+@app.route("/cai-dat-nhac-hoc", methods=["POST"])
+def cai_dat_nhac_hoc():
+    try:
+        _, trang_thai = _tai_tu_va_trang_thai()
+        gio_moi = (request.form.get("gio_nhac_hoc") or "").strip()
+        if re.match(r"^\d{2}:\d{2}$", gio_moi):
+            trang_thai["gio_nhac_hoc"] = gio_moi
+
+        loi_moi = (request.form.get("loi_nhac_hoc") or "").strip()
+        if loi_moi:
+            trang_thai["loi_nhac_hoc"] = loi_moi
+
+        trang_thai["tu_dong_gio_ranh"] = request.form.get("tu_dong_gio_ranh") == "1"
+        trang_thai["bat_nhac_hoc"] = request.form.get("bat_nhac_hoc") == "1"
+        trang_thai["thong_bao"] = f"Đã lưu lịch nhắc học lúc {trang_thai['gio_nhac_hoc']}."
+        ghi_json(TEP_TRANG_THAI, trang_thai)
+    except Exception as err:
+        print(f"[LOI CAI DAT NHAC HOC] {err}")
+    return redirect(url_for("trang_chu"))
 
 
 @app.route("/chon-chu-de", methods=["POST"])
@@ -846,17 +1046,20 @@ def thao_tac():
     try:
         danh_sach_tu, trang_thai = _tai_tu_va_trang_thai()
         if danh_sach_tu:
+            _cap_nhat_gio_ranh_tu_dong(trang_thai)
+
             giu_che_do_1_tu = bool(trang_thai.get("che_do_1_tu", False))
             chu_de_dang_chon = trang_thai.get("chu_de_dang_chon", "Tất cả")
             tu_theo_chu_de = _loc_tu_theo_chu_de(danh_sach_tu, chu_de_dang_chon)
+            nhom_hoc = tu_theo_chu_de if tu_theo_chu_de else danh_sach_tu
 
-            tu_truoc = _lay_tu_theo_id_hoac_mac_dinh(tu_theo_chu_de, trang_thai)
+            tu_truoc = _lay_tu_theo_id_hoac_mac_dinh(nhom_hoc, trang_thai)
             id_truoc = tu_truoc.get("id")
             if id_truoc is not None:
                 trang_thai["tu_hien_tai_id"] = id_truoc
 
             try:
-                lay_tu_hien_tai(tu_theo_chu_de, trang_thai)
+                lay_tu_hien_tai(nhom_hoc, trang_thai)
             except Exception as err:
                 print(f"[CANH BAO lay_tu_hien_tai] {err}")
 
@@ -880,7 +1083,7 @@ def thao_tac():
                 if id_truoc is not None and id_truoc not in da_nho_ids:
                     da_nho_ids.append(id_truoc)
                 trang_thai["da_nho_ids"] = da_nho_ids
-                _chuyen_tu_ke_tiep(tu_theo_chu_de, trang_thai)
+                _chuyen_tu_ke_tiep(nhom_hoc, trang_thai)
             else:
                 trang_thai["da_nho_ids"] = da_nho_ids
                 if id_truoc is not None:
