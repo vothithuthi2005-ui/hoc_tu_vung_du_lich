@@ -29,10 +29,6 @@ os.makedirs(THU_MUC_ANH, exist_ok=True)
 TEN_COOKIE_USER = "vocab_user_id"
 
 
-def _b64url_no_pad(raw_bytes):
-    return base64.urlsafe_b64encode(raw_bytes).decode("utf-8").rstrip("=")
-
-
 SERVICE_WORKER_JS = """
 self.addEventListener("push", function(event) {
   let payload = {
@@ -361,6 +357,15 @@ GIAO_DIEN = """
         >{{ cd }}</button>
       {% endfor %}
     </form>
+      <div id="loiNhacHienThi" style="margin-top:2px;">{{ loi_nhac_hoc }}</div>
+      <div id="trangThaiPushHienThi" style="color:#94a3b8; font-size:11px; margin-top:4px;">
+        Đang kiểm tra trạng thái thông báo nền...
+      </div>
+      <div style="margin-top:6px; display:flex; gap:6px; flex-wrap:wrap;">
+        <button type="button" class="nut-phu" style="padding:5px 9px; font-size:11px;" onclick="batThongBaoTrinhDuyet()">Bật thông báo nền</button>
+        <button type="button" class="nut-phu" style="padding:5px 9px; font-size:11px;" onclick="nhacNgayBayGio()">Nhắc thử ngay</button>
+      </div>
+    </div>
 
     {% if thong_bao %}
     <div class="thong-bao">{{ thong_bao }}</div>
@@ -389,6 +394,38 @@ GIAO_DIEN = """
       <button type="submit" name="ket_qua" value="chua_nho" class="nut-hoc-tiep">Chưa nhớ (Học tiếp)</button>
       <button type="submit" name="ket_qua" value="da_nho" class="nut-da-nho">Đã nhớ (Từ mới)</button>
     </form>
+
+    <details class="hop-tuy-chinh">
+      <summary>Cài đặt thời gian rảnh & nhắc học</summary>
+      <form method="post" action="{{ url_for('cai_dat_nhac_hoc') }}">
+        <label style="display:block; margin-top:8px; font-size:12px; color:#cbd5e1;">
+          Giờ rảnh / giờ nhắc học mỗi ngày (HH:MM):
+        </label>
+        <input class="truong-nhap" type="time" name="gio_nhac_hoc" value="{{ gio_nhac_hoc }}" required />
+
+        <label style="display:block; margin-top:8px; font-size:12px; color:#cbd5e1;">
+          Lời nhắc của app/web:
+        </label>
+        <input class="truong-nhap" type="text" name="loi_nhac_hoc" value="{{ loi_nhac_hoc }}" placeholder="Đã đến giờ rảnh, vào ôn từ vựng du lịch nhé!" />
+
+        <label style="display:flex; align-items:center; gap:8px; margin-top:8px; font-size:12px; color:#e2e8f0;">
+          <input type="checkbox" name="tu_dong_gio_ranh" value="1" {% if tu_dong_gio_ranh %}checked{% endif %} />
+          Tự động cập nhật giờ rảnh theo thời điểm bạn hay vào học
+        </label>
+
+        <label style="display:flex; align-items:center; gap:8px; margin-top:6px; font-size:12px; color:#e2e8f0;">
+          <input type="checkbox" name="bat_nhac_hoc" value="1" {% if bat_nhac_hoc %}checked{% endif %} />
+          Bật chế độ app/web nhắc học tự động
+        </label>
+
+        <button type="submit" class="nut-luu">Lưu lịch nhắc học</button>
+      </form>
+      {% if lich_su_gio_ranh %}
+      <div style="margin-top:8px; font-size:11px; color:#94a3b8;">
+        Khung giờ bạn hay học gần đây: {{ lich_su_gio_ranh | join(", ") }}
+      </div>
+      {% endif %}
+    </details>
 
     <details class="hop-tuy-chinh">
       <summary>Ghim ra màn hình chính điện thoại</summary>
@@ -460,6 +497,7 @@ GIAO_DIEN = """
   <script>
     const DU_LIEU_TEST_CHU_DE = {{ danh_sach_test_json | safe }};
     const TU_HIEU_UNG = {{ tu.tu | tojson }};
+    const VAPID_PUBLIC_KEY = {{ vapid_public_key | tojson }};
 
     let cauHoiTest = [];
     let chiSoCau = 0;
@@ -517,6 +555,7 @@ GIAO_DIEN = """
         });
         const data = await res.json();
         if (data && data.ok) {
+          capNhatDongTrangThaiPush("Đã đăng ký đẩy nền với server (không cần mở app tới giờ).");
           return true;
         }
         capNhatDongTrangThaiPush("Đăng ký push chưa thành công — thử bấm 'Bật thông báo nền' lại.");
@@ -545,14 +584,43 @@ GIAO_DIEN = """
         .trim();
     }
 
+    let trinhPhatAmChung = null;
+
     function phatAmNoiDung(chu) {
-      if (!chu || !("speechSynthesis" in window)) return;
+      const noiDung = String(chu || "").trim();
+      if (!noiDung) return;
       try {
-        window.speechSynthesis.cancel();
-        const loiNoi = new SpeechSynthesisUtterance(chu);
-        loiNoi.lang = "en-US";
-        window.speechSynthesis.speak(loiNoi);
-      } catch (e) {}
+        if (!trinhPhatAmChung) {
+          trinhPhatAmChung = new Audio();
+          trinhPhatAmChung.preload = "auto";
+        }
+        trinhPhatAmChung.pause();
+        trinhPhatAmChung.currentTime = 0;
+        const urlPhatAm = `/phat-am?text=${encodeURIComponent(noiDung)}`;
+        trinhPhatAmChung.src = urlPhatAm;
+        const prom = trinhPhatAmChung.play();
+        if (prom && typeof prom.catch === "function") {
+          prom.catch(function() {
+            if ("speechSynthesis" in window) {
+              try {
+                window.speechSynthesis.cancel();
+                const loiNoi = new SpeechSynthesisUtterance(noiDung);
+                loiNoi.lang = "en-US";
+                window.speechSynthesis.speak(loiNoi);
+              } catch (e) {}
+            }
+          });
+        }
+      } catch (e) {
+        if ("speechSynthesis" in window) {
+          try {
+            window.speechSynthesis.cancel();
+            const loiNoi = new SpeechSynthesisUtterance(noiDung);
+            loiNoi.lang = "en-US";
+            window.speechSynthesis.speak(loiNoi);
+          } catch (err) {}
+        }
+      }
     }
 
     function docTu(chu) {
@@ -702,6 +770,23 @@ GIAO_DIEN = """
       chiSoCau += 1;
       hienThiCauHoi();
     }
+        } catch (e) {}
+      }
+    }
+      Notification.requestPermission().then(async (perm) => {
+        if (perm === "granted") {
+          const ok = await dangKyServiceWorkerVaPush();
+          guiThongBaoHeThong(
+            "Nhắc học từ vựng",
+            ok
+              ? `Đã bật thông báo nền! Server sẽ gửi thông báo lúc ${GIO_NHAC_HOC} mà không cần mở app.`
+              : `Đã cấp quyền thông báo lúc ${GIO_NHAC_HOC}. (Trên iPhone hãy mở từ Màn hình chính để nhận push nền).`
+          );
+        } else {
+          alert("Bạn chưa cấp quyền thông báo; hãy bật quyền thông báo trong cài đặt trình duyệt/điện thoại.");
+        }
+      });
+    }
 
     dangKyServiceWorkerVaPush();
   </script>
@@ -808,9 +893,6 @@ def _tai_tu_va_trang_thai(user_id):
 
     if not (trang_thai.get("chu_de_dang_chon") or "").strip():
         trang_thai["chu_de_dang_chon"] = "Tất cả"
-
-    trang_thai["che_do_1_tu"] = bool(trang_thai.get("che_do_1_tu", False))
-
     return danh_sach_tu, trang_thai
 
 
@@ -898,7 +980,6 @@ def trang_chu():
         if not danh_sach_tu:
             resp = make_response("Không có dữ liệu từ vựng trong words_travel.json", 400)
             return _gan_cookie_user(resp, user_id)
-
         danh_sach_chu_de = _lay_danh_sach_chu_de(danh_sach_tu)
         chu_de_dang_chon = _chuan_khop_chu_de(
             trang_thai.get("chu_de_dang_chon", "Tất cả"),
@@ -1177,6 +1258,71 @@ def xoa_anh_nen():
     except Exception as err:
         print(f"[LOI XOA ANH NEN] {err}")
     return _gan_cookie_user(make_response(redirect(url_for("trang_chu"))), user_id)
+
+
+THU_MUC_AM_THANH = os.path.join("static", "audio_cache")
+os.makedirs(THU_MUC_AM_THANH, exist_ok=True)
+
+
+def _lay_hoac_tao_mp3(noi_dung):
+    import hashlib
+    import urllib.parse
+    import urllib.request
+
+    ma_bam = hashlib.sha256(noi_dung.encode("utf-8")).hexdigest()[:24]
+    tep_mp3 = os.path.join(THU_MUC_AM_THANH, f"{ma_bam}.mp3")
+    if os.path.isfile(tep_mp3) and os.path.getsize(tep_mp3) > 100:
+        return tep_mp3
+
+    try:
+        from gtts import gTTS
+        tts = gTTS(text=noi_dung, lang="en", tld="com")
+        tts.save(tep_mp3)
+        if os.path.isfile(tep_mp3) and os.path.getsize(tep_mp3) > 100:
+            return tep_mp3
+    except Exception:
+        pass
+
+    try:
+        query = urllib.parse.urlencode({
+            "ie": "UTF-8",
+            "q": noi_dung,
+            "tl": "en",
+            "client": "tw-ob",
+        })
+        url = f"https://translate.google.com/translate_tts?{query}"
+        req = urllib.request.Request(
+            url,
+            headers={
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+                "Referer": "https://translate.google.com/",
+            },
+        )
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            data = resp.read()
+        if data and len(data) > 100:
+            with open(tep_mp3, "wb") as f:
+                f.write(data)
+            return tep_mp3
+    except Exception as err:
+        print(f"[LOI TAO MP3 PHAT AM] {err}")
+
+    return ""
+
+
+@app.route("/phat-am", methods=["GET"])
+def phat_am_route():
+    noi_dung = _lam_sach_tu_chuoi(request.args.get("text", ""))[:300]
+    if not noi_dung:
+        return make_response("", 204)
+    tep_mp3 = _lay_hoac_tao_mp3(noi_dung)
+    if not tep_mp3:
+        return make_response("Không tạo được âm thanh phát âm", 503)
+    with open(tep_mp3, "rb") as f:
+        audio_bytes = f.read()
+    resp = Response(audio_bytes, mimetype="audio/mpeg")
+    resp.headers["Cache-Control"] = "public, max-age=86400"
+    return resp
 
 
 @app.route("/trang-thai.json", methods=["GET"])
