@@ -2,9 +2,6 @@ import base64
 import json
 import os
 import re
-import threading
-import time
-from datetime import datetime
 from uuid import uuid4
 from flask import Flask, Response, jsonify, make_response, redirect, render_template_string, request, url_for
 from model import (
@@ -26,57 +23,14 @@ THU_MUC_NGUOI_DUNG = os.path.join(THU_MUC_DU_LIEU, "users")
 os.makedirs(THU_MUC_NGUOI_DUNG, exist_ok=True)
 
 TEP_TU_VUNG = os.path.join(THU_MUC_DU_LIEU, "words_travel.json")
-TEP_VAPID = os.path.join(THU_MUC_DU_LIEU, "vapid_keys.json")
 THU_MUC_ANH = os.path.join("static", "uploads")
 os.makedirs(THU_MUC_ANH, exist_ok=True)
 
 TEN_COOKIE_USER = "vocab_user_id"
-VAPID_CLAIMS_SUB = os.environ.get("VAPID_CLAIMS_SUB", "mailto:admin@example.com").strip()
-
-_KHOA_NEN = threading.Lock()
-_KHOA_VAPID = threading.Lock()
-_DA_KHOI_DONG_NEN = False
 
 
 def _b64url_no_pad(raw_bytes):
     return base64.urlsafe_b64encode(raw_bytes).decode("utf-8").rstrip("=")
-
-
-def _tai_hoac_tao_vapid_keys():
-    env_pub = os.environ.get("VAPID_PUBLIC_KEY", "").strip()
-    env_priv = os.environ.get("VAPID_PRIVATE_KEY", "").strip()
-    if env_pub and env_priv:
-        return env_pub, env_priv
-
-    with _KHOA_VAPID:
-        saved = doc_json(TEP_VAPID, {})
-        if isinstance(saved, dict) and saved.get("public_key") and saved.get("private_key"):
-            return saved["public_key"].strip(), saved["private_key"].strip()
-
-        try:
-            from cryptography.hazmat.primitives import serialization
-            from cryptography.hazmat.primitives.asymmetric import ec
-
-            private_key = ec.generate_private_key(ec.SECP256R1())
-            priv_der = private_key.private_bytes(
-                encoding=serialization.Encoding.DER,
-                format=serialization.PrivateFormat.PKCS8,
-                encryption_algorithm=serialization.NoEncryption(),
-            )
-            pub_raw = private_key.public_key().public_bytes(
-                encoding=serialization.Encoding.X962,
-                format=serialization.PublicFormat.UncompressedPoint,
-            )
-            pub_b64 = _b64url_no_pad(pub_raw)
-            priv_b64 = _b64url_no_pad(priv_der)
-            ghi_json(TEP_VAPID, {"public_key": pub_b64, "private_key": priv_b64})
-            return pub_b64, priv_b64
-        except Exception as err:
-            print(f"[CANH BAO TAO VAPID] {err}")
-            return "", ""
-
-
-VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY = _tai_hoac_tao_vapid_keys()
 
 
 SERVICE_WORKER_JS = """
@@ -132,7 +86,7 @@ GIAO_DIEN = """
   <link rel="manifest" href="{{ url_for('manifest_json') }}" />
   <title>Học Từ Vựng Du Lịch</title>
   <style>
-- { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif; }
+    * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif; }
     body {
       margin: 0;
       min-height: 100vh;
@@ -196,20 +150,6 @@ GIAO_DIEN = """
       background: #2563eb;
       border-color: #60a5fa;
       color: #ffffff;
-    }
-    .hop-nhac-hoc {
-      background: rgba(37, 99, 235, 0.16);
-      border: 1px solid rgba(96, 165, 250, 0.4);
-      border-radius: 14px;
-      padding: 10px 12px;
-      margin-bottom: 10px;
-      font-size: 12px;
-      line-height: 1.45;
-    }
-    .hop-nhac-hoc.den-gio {
-      background: rgba(217, 119, 6, 0.25);
-      border-color: #fbbf24;
-      color: #fef3c7;
     }
     .the-tu {
       background: rgba(15, 23, 42, 0.88);
@@ -422,21 +362,6 @@ GIAO_DIEN = """
       {% endfor %}
     </form>
 
-    <div id="bannerNhacHoc" class="hop-nhac-hoc">
-      <div style="font-weight:700; color:#93c5fd;">
-        Nhắc học tự động: <span id="gioNhacHienThi">{{ gio_nhac_hoc }}</span>
-        {% if tu_dong_gio_ranh %}<span style="color:#6ee7b7;">(Tự nhận giờ rảnh)</span>{% endif %}
-      </div>
-      <div id="loiNhacHienThi" style="margin-top:2px;">{{ loi_nhac_hoc }}</div>
-      <div id="trangThaiPushHienThi" style="color:#94a3b8; font-size:11px; margin-top:4px;">
-        Đang kiểm tra trạng thái thông báo nền...
-      </div>
-      <div style="margin-top:6px; display:flex; gap:6px; flex-wrap:wrap;">
-        <button type="button" class="nut-phu" style="padding:5px 9px; font-size:11px;" onclick="batThongBaoTrinhDuyet()">Bật thông báo nền</button>
-        <button type="button" class="nut-phu" style="padding:5px 9px; font-size:11px;" onclick="nhacNgayBayGio()">Nhắc thử ngay</button>
-      </div>
-    </div>
-
     {% if thong_bao %}
     <div class="thong-bao">{{ thong_bao }}</div>
     {% endif %}
@@ -464,38 +389,6 @@ GIAO_DIEN = """
       <button type="submit" name="ket_qua" value="chua_nho" class="nut-hoc-tiep">Chưa nhớ (Học tiếp)</button>
       <button type="submit" name="ket_qua" value="da_nho" class="nut-da-nho">Đã nhớ (Từ mới)</button>
     </form>
-
-    <details class="hop-tuy-chinh">
-      <summary>Cài đặt thời gian rảnh & nhắc học</summary>
-      <form method="post" action="{{ url_for('cai_dat_nhac_hoc') }}">
-        <label style="display:block; margin-top:8px; font-size:12px; color:#cbd5e1;">
-          Giờ rảnh / giờ nhắc học mỗi ngày (HH:MM):
-        </label>
-        <input class="truong-nhap" type="time" name="gio_nhac_hoc" value="{{ gio_nhac_hoc }}" required />
-
-        <label style="display:block; margin-top:8px; font-size:12px; color:#cbd5e1;">
-          Lời nhắc của app/web:
-        </label>
-        <input class="truong-nhap" type="text" name="loi_nhac_hoc" value="{{ loi_nhac_hoc }}" placeholder="Đã đến giờ rảnh, vào ôn từ vựng du lịch nhé!" />
-
-        <label style="display:flex; align-items:center; gap:8px; margin-top:8px; font-size:12px; color:#e2e8f0;">
-          <input type="checkbox" name="tu_dong_gio_ranh" value="1" {% if tu_dong_gio_ranh %}checked{% endif %} />
-          Tự động cập nhật giờ rảnh theo thời điểm bạn hay vào học
-        </label>
-
-        <label style="display:flex; align-items:center; gap:8px; margin-top:6px; font-size:12px; color:#e2e8f0;">
-          <input type="checkbox" name="bat_nhac_hoc" value="1" {% if bat_nhac_hoc %}checked{% endif %} />
-          Bật chế độ app/web nhắc học tự động
-        </label>
-
-        <button type="submit" class="nut-luu">Lưu lịch nhắc học</button>
-      </form>
-      {% if lich_su_gio_ranh %}
-      <div style="margin-top:8px; font-size:11px; color:#94a3b8;">
-        Khung giờ bạn hay học gần đây: {{ lich_su_gio_ranh | join(", ") }}
-      </div>
-      {% endif %}
-    </details>
 
     <details class="hop-tuy-chinh">
       <summary>Ghim ra màn hình chính điện thoại</summary>
@@ -566,11 +459,7 @@ GIAO_DIEN = """
 
   <script>
     const DU_LIEU_TEST_CHU_DE = {{ danh_sach_test_json | safe }};
-    const GIO_NHAC_HOC = {{ gio_nhac_hoc | tojson }};
-    const LOI_NHAC_HOC = {{ loi_nhac_hoc | tojson }};
-    const BAT_NHAC_HOC = {{ 'true' if bat_nhac_hoc else 'false' }};
     const TU_HIEU_UNG = {{ tu.tu | tojson }};
-    const VAPID_PUBLIC_KEY = {{ vapid_public_key | tojson }};
 
     let cauHoiTest = [];
     let chiSoCau = 0;
@@ -628,7 +517,6 @@ GIAO_DIEN = """
         });
         const data = await res.json();
         if (data && data.ok) {
-          capNhatDongTrangThaiPush("Đã đăng ký đẩy nền với server (không cần mở app tới giờ).");
           return true;
         }
         capNhatDongTrangThaiPush("Đăng ký push chưa thành công — thử bấm 'Bật thông báo nền' lại.");
@@ -815,53 +703,6 @@ GIAO_DIEN = """
       hienThiCauHoi();
     }
 
-    async function guiThongBaoHeThong(tieuDe, noiDung) {
-      const banner = document.getElementById("bannerNhacHoc");
-      const loiEl = document.getElementById("loiNhacHienThi");
-      if (banner) banner.classList.add("den-gio");
-      if (loiEl) loiEl.innerText = noiDung;
-
-      if ("Notification" in window && Notification.permission === "granted") {
-        try {
-          if (swRegistration && swRegistration.showNotification) {
-            await swRegistration.showNotification(tieuDe, {
-              body: noiDung,
-              vibrate: [200, 100, 200],
-              tag: "vocab-study-reminder",
-              renotify: true
-            });
-          } else {
-            new Notification(tieuDe, { body: noiDung });
-          }
-        } catch (e) {}
-      }
-    }
-
-    function batThongBaoTrinhDuyet() {
-      if (!("Notification" in window)) {
-        alert("Trình duyệt này chưa hỗ trợ thông báo.");
-        return;
-      }
-      Notification.requestPermission().then(async (perm) => {
-        if (perm === "granted") {
-          const ok = await dangKyServiceWorkerVaPush();
-          guiThongBaoHeThong(
-            "Nhắc học từ vựng",
-            ok
-              ? `Đã bật thông báo nền! Server sẽ gửi thông báo lúc ${GIO_NHAC_HOC} mà không cần mở app.`
-              : `Đã cấp quyền thông báo lúc ${GIO_NHAC_HOC}. (Trên iPhone hãy mở từ Màn hình chính để nhận push nền).`
-          );
-        } else {
-          alert("Bạn chưa cấp quyền thông báo; hãy bật quyền thông báo trong cài đặt trình duyệt/điện thoại.");
-        }
-      });
-    }
-
-    function nhacNgayBayGio() {
-      const thongDiep = `${LOI_NHAC_HOC} (Từ hiện tại: ${TU_HIEU_UNG})`;
-      guiThongBaoHeThong("Đã đến giờ học từ vựng!", thongDiep);
-    }
-
     dangKyServiceWorkerVaPush();
   </script>
 </body>
@@ -912,27 +753,6 @@ def _lam_sach_vi_du_chuoi(vi_du):
     sach = re.sub(r"\(Practice card\s*#?\d+\)", "", str(vi_du), flags=re.IGNORECASE)
     sach = re.sub(r"#\d+", "", sach)
     return re.sub(r"\s+", " ", sach).strip()
-
-
-def _cap_nhat_gio_ranh_tu_dong(trang_thai):
-    now = datetime.now()
-    gio_hien_tai = now.strftime("%H:00")
-    lich_su = trang_thai.get("lich_su_gio_ranh", [])
-    if not isinstance(lich_su, list):
-        lich_su = []
-
-    lich_su.append(gio_hien_tai)
-    lich_su = lich_su[-30:]
-    trang_thai["lich_su_gio_ranh"] = lich_su
-
-    dem = {}
-    for g in lich_su:
-        if isinstance(g, str) and re.match(r"^\d{2}:\d{2}$", g):
-            dem[g] = dem.get(g, 0) + 1
-
-    if dem and bool(trang_thai.get("tu_dong_gio_ranh", True)):
-        gio_pho_bien = max(dem.items(), key=lambda x: x[1])[0]
-        trang_thai["gio_nhac_hoc"] = gio_pho_bien
 
 
 def _tai_tu_va_trang_thai(user_id):
@@ -990,21 +810,6 @@ def _tai_tu_va_trang_thai(user_id):
         trang_thai["chu_de_dang_chon"] = "Tất cả"
 
     trang_thai["che_do_1_tu"] = bool(trang_thai.get("che_do_1_tu", False))
-    trang_thai["tu_dong_gio_ranh"] = bool(trang_thai.get("tu_dong_gio_ranh", True))
-    trang_thai["bat_nhac_hoc"] = bool(trang_thai.get("bat_nhac_hoc", True))
-
-    gio_nhac = str(trang_thai.get("gio_nhac_hoc") or "20:00").strip()
-    if not re.match(r"^\d{2}:\d{2}$", gio_nhac):
-        gio_nhac = "20:00"
-    trang_thai["gio_nhac_hoc"] = gio_nhac
-
-    loi_nhac = str(trang_thai.get("loi_nhac_hoc") or "").strip()
-    if not loi_nhac:
-        loi_nhac = "Đã đến khung giờ rảnh của bạn — vào ôn vài từ vựng du lịch nhé!"
-    trang_thai["loi_nhac_hoc"] = loi_nhac
-
-    if not isinstance(trang_thai.get("lich_su_gio_ranh"), list):
-        trang_thai["lich_su_gio_ranh"] = []
 
     return danh_sach_tu, trang_thai
 
@@ -1064,92 +869,6 @@ def _chuyen_tu_ke_tiep(danh_sach_tu, trang_thai):
     trang_thai["tu_hien_tai_id"] = ids[idx]
 
 
-def gui_push_cho_nguoi_dung(trang_thai, title, body):
-    sub = trang_thai.get("push_subscription")
-    if not sub or not VAPID_PRIVATE_KEY or not VAPID_PUBLIC_KEY:
-        return False
-    try:
-        from pywebpush import webpush
-
-        webpush(
-            subscription_info=sub,
-            data=json.dumps({"title": title, "body": body}, ensure_ascii=False),
-            vapid_private_key=VAPID_PRIVATE_KEY,
-            vapid_claims={"sub": VAPID_CLAIMS_SUB},
-        )
-        return True
-    except Exception as err:
-        print(f"[CANH BAO WEB PUSH] {err}")
-        return False
-
-
-def _da_qua_gio_trong_ngay(gio_nhac_str, now):
-    try:
-        hh, mm = map(int, gio_nhac_str.split(":"))
-        target = now.replace(hour=hh, minute=mm, second=0, microsecond=0)
-        return now >= target
-    except Exception:
-        return False
-
-
-def quet_va_gui_nhac_cho_tat_ca_user():
-    """Quét mọi người dùng và gửi push khi tới giờ mà không cần mở app."""
-    now = datetime.now()
-    today_str = now.strftime("%Y-%m-%d")
-    so_da_gui = 0
-
-    if not os.path.isdir(THU_MUC_NGUOI_DUNG):
-        return 0
-
-    for fname in os.listdir(THU_MUC_NGUOI_DUNG):
-        if not fname.startswith("state_") or not fname.endswith(".json"):
-            continue
-        user_id = fname[len("state_"):-len(".json")]
-        tep_state = os.path.join(THU_MUC_NGUOI_DUNG, fname)
-        try:
-            _, trang_thai = _tai_tu_va_trang_thai(user_id)
-            if not bool(trang_thai.get("bat_nhac_hoc", True)):
-                continue
-            gio_nhac = str(trang_thai.get("gio_nhac_hoc") or "").strip()
-            if not re.match(r"^\d{2}:\d{2}$", gio_nhac):
-                continue
-            if not _da_qua_gio_trong_ngay(gio_nhac, now):
-                continue
-
-            slot_key = f"{today_str}_{gio_nhac}"
-            if trang_thai.get("da_gui_push_slot") == slot_key:
-                continue
-
-            loi_nhac = trang_thai.get("loi_nhac_hoc") or "Đã đến giờ học — vào ôn vài từ vựng nhé!"
-            if gui_push_cho_nguoi_dung(trang_thai, "Nhắc học từ vựng du lịch", loi_nhac):
-                trang_thai["da_gui_push_slot"] = slot_key
-                ghi_json(tep_state, trang_thai)
-                so_da_gui += 1
-        except Exception as err:
-            print(f"[LOI QUET NHAC NEN {user_id}] {err}")
-
-    return so_da_gui
-
-
-def _vong_lap_nhac_nen():
-    while True:
-        try:
-            quet_va_gui_nhac_cho_tat_ca_user()
-        except Exception as err:
-            print(f"[LOI VONG LAP NHAC NEN] {err}")
-        time.sleep(20)
-
-
-def khoi_dong_luong_nhac_nen():
-    global _DA_KHOI_DONG_NEN
-    with _KHOA_NEN:
-        if _DA_KHOI_DONG_NEN:
-            return
-        t = threading.Thread(target=_vong_lap_nhac_nen, daemon=True)
-        t.start()
-        _DA_KHOI_DONG_NEN = True
-
-
 @app.route("/sw.js")
 def service_worker():
     resp = Response(SERVICE_WORKER_JS, mimetype="application/javascript")
@@ -1170,49 +889,8 @@ def manifest_json():
     return jsonify(data)
 
 
-@app.route("/dang-ky-push", methods=["POST"])
-def dang_ky_push():
-    user_id, _ = _lay_hoac_tao_user_id()
-    tep_state = _tep_trang_thai_cua_user(user_id)
-    try:
-        _, trang_thai = _tai_tu_va_trang_thai(user_id)
-        payload = request.get_json(silent=True) or {}
-        sub = payload.get("subscription")
-        if isinstance(sub, dict) and sub.get("endpoint"):
-            trang_thai["push_subscription"] = sub
-            ghi_json(tep_state, trang_thai)
-        resp = make_response(jsonify({"ok": True}))
-        return _gan_cookie_user(resp, user_id)
-    except Exception as err:
-        resp = make_response(jsonify({"ok": False, "error": str(err)}), 500)
-        return _gan_cookie_user(resp, user_id)
-
-
-@app.route("/gui-nhac-den-gio", methods=["GET", "POST"])
-def gui_nhac_den_gio():
-    so_da_gui = quet_va_gui_nhac_cho_tat_ca_user()
-    return jsonify({"ok": True, "sent": so_da_gui})
-
-
-@app.route("/trang-thai-push.json", methods=["GET"])
-def trang_thai_push_json():
-    user_id, _ = _lay_hoac_tao_user_id()
-    _, trang_thai = _tai_tu_va_trang_thai(user_id)
-    has_sub = bool(isinstance(trang_thai.get("push_subscription"), dict) and trang_thai["push_subscription"].get("endpoint"))
-    resp = make_response(jsonify({
-        "ok": True,
-        "has_subscription": has_sub,
-        "has_vapid": bool(VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY),
-        "gio_nhac_hoc": trang_thai.get("gio_nhac_hoc"),
-        "bat_nhac_hoc": bool(trang_thai.get("bat_nhac_hoc", True)),
-        "da_gui_push_slot": trang_thai.get("da_gui_push_slot"),
-    }))
-    return _gan_cookie_user(resp, user_id)
-
-
 @app.route("/")
 def trang_chu():
-    khoi_dong_luong_nhac_nen()
     user_id, _ = _lay_hoac_tao_user_id()
     tep_state = _tep_trang_thai_cua_user(user_id)
     try:
@@ -1220,8 +898,6 @@ def trang_chu():
         if not danh_sach_tu:
             resp = make_response("Không có dữ liệu từ vựng trong words_travel.json", 400)
             return _gan_cookie_user(resp, user_id)
-
-        _cap_nhat_gio_ranh_tu_dong(trang_thai)
 
         danh_sach_chu_de = _lay_danh_sach_chu_de(danh_sach_tu)
         chu_de_dang_chon = _chuan_khop_chu_de(
@@ -1300,12 +976,6 @@ def trang_chu():
             bang_xep_hang=bang_xep_hang,
             hinh_nen=trang_thai.get("hinh_nen", ""),
             danh_sach_test_json=json.dumps(tu_theo_chu_de, ensure_ascii=False),
-            gio_nhac_hoc=trang_thai.get("gio_nhac_hoc", "20:00"),
-            loi_nhac_hoc=trang_thai.get("loi_nhac_hoc", ""),
-            bat_nhac_hoc=bool(trang_thai.get("bat_nhac_hoc", True)),
-            tu_dong_gio_ranh=bool(trang_thai.get("tu_dong_gio_ranh", True)),
-            lich_su_gio_ranh=trang_thai.get("lich_su_gio_ranh", [])[-5:],
-            vapid_public_key=VAPID_PUBLIC_KEY,
             thong_bao=thong_bao,
         )
         return _gan_cookie_user(make_response(html), user_id)
@@ -1335,39 +1005,10 @@ def trang_chu():
                 bang_xep_hang=[],
                 hinh_nen=trang_thai.get("hinh_nen", ""),
                 danh_sach_test_json=json.dumps(tu_theo_cd, ensure_ascii=False),
-                gio_nhac_hoc=trang_thai.get("gio_nhac_hoc", "20:00"),
-                loi_nhac_hoc=trang_thai.get("loi_nhac_hoc", ""),
-                bat_nhac_hoc=bool(trang_thai.get("bat_nhac_hoc", True)),
-                tu_dong_gio_ranh=bool(trang_thai.get("tu_dong_gio_ranh", True)),
-                lich_su_gio_ranh=trang_thai.get("lich_su_gio_ranh", [])[-5:],
-                vapid_public_key=VAPID_PUBLIC_KEY,
                 thong_bao="",
             )
             return _gan_cookie_user(make_response(html), user_id)
         return _gan_cookie_user(make_response("Lỗi hiển thị dữ liệu từ vựng", 500), user_id)
-
-
-@app.route("/cai-dat-nhac-hoc", methods=["POST"])
-def cai_dat_nhac_hoc():
-    user_id, _ = _lay_hoac_tao_user_id()
-    tep_state = _tep_trang_thai_cua_user(user_id)
-    try:
-        _, trang_thai = _tai_tu_va_trang_thai(user_id)
-        gio_moi = (request.form.get("gio_nhac_hoc") or "").strip()
-        if re.match(r"^\d{2}:\d{2}$", gio_moi):
-            trang_thai["gio_nhac_hoc"] = gio_moi
-
-        loi_moi = (request.form.get("loi_nhac_hoc") or "").strip()
-        if loi_moi:
-            trang_thai["loi_nhac_hoc"] = loi_moi
-
-        trang_thai["tu_dong_gio_ranh"] = request.form.get("tu_dong_gio_ranh") == "1"
-        trang_thai["bat_nhac_hoc"] = request.form.get("bat_nhac_hoc") == "1"
-        trang_thai["thong_bao"] = f"Đã lưu lịch nhắc học lúc {trang_thai['gio_nhac_hoc']}."
-        ghi_json(tep_state, trang_thai)
-    except Exception as err:
-        print(f"[LOI CAI DAT NHAC HOC] {err}")
-    return _gan_cookie_user(make_response(redirect(url_for("trang_chu"))), user_id)
 
 
 @app.route("/chon-chu-de", methods=["POST"])
@@ -1411,8 +1052,6 @@ def thao_tac():
     try:
         danh_sach_tu, trang_thai = _tai_tu_va_trang_thai(user_id)
         if danh_sach_tu:
-            _cap_nhat_gio_ranh_tu_dong(trang_thai)
-
             giu_che_do_1_tu = bool(trang_thai.get("che_do_1_tu", False))
             chu_de_dang_chon = trang_thai.get("chu_de_dang_chon", "Tất cả")
             tu_theo_chu_de = _loc_tu_theo_chu_de(danh_sach_tu, chu_de_dang_chon)
@@ -1547,8 +1186,6 @@ def xem_trang_thai_json():
     resp = make_response(jsonify(json.loads(json.dumps(trang_thai, default=str))))
     return _gan_cookie_user(resp, user_id)
 
-
-khoi_dong_luong_nhac_nen()
 
 if __name__ == "__main__":
     cong = int(os.environ.get("PORT", "5000"))
