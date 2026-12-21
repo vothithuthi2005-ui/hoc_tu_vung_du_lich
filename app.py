@@ -738,6 +738,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       <button type="button" class="btn btn-gold" onclick="startQuiz()">Quiz</button>
       <button type="button" class="btn btn-soft" onclick="togglePanel('panelBg')">Background</button>
       <button type="button" class="btn btn-soft" onclick="togglePanel('panelUser')">Switch User</button>
+      <button type="button" class="btn btn-soft" onclick="togglePanel('panelPinGuide')">📌 Pin to Home</button>
       <form method="post" action="/toggle-compact" style="display:inline;margin:0;">
         <button type="submit" class="btn btn-primary">Compact Mode</button>
       </form>
@@ -918,6 +919,34 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         <button type="button" class="btn btn-soft" onclick="togglePanel('panelQuiz')">Close</button>
       </div>
       <div id="quizContent"></div>
+    </div>
+
+    <!-- Pin to Home Screen Guide Panel (Vietnamese) -->
+    <div class="panel" id="panelPinGuide">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+        <h3 style="margin:0;font-size:16px;">Hướng dẫn ghim web ra màn hình chính</h3>
+        <button type="button" class="btn btn-soft" onclick="togglePanel('panelPinGuide')">Đóng</button>
+      </div>
+      <div style="font-size:14px;line-height:1.55;color:var(--ink);">
+        <div style="margin-bottom:12px;">
+          <div style="font-weight:800;color:var(--brown-dark);margin-bottom:4px;">1. Trên iPhone / iPad (iOS - Safari)</div>
+          <ol style="margin:4px 0 0 18px;padding:0;">
+            <li>Mở trang web bằng trình duyệt <strong>Safari</strong>.</li>
+            <li>Nhấn vào biểu tượng <strong>Chia sẻ</strong> (ô vuông có mũi tên hướng lên ở thanh dưới hoặc thanh địa chỉ).</li>
+            <li>Cuộn xuống và chọn <strong>Thêm vào MH chính</strong> (<em>Add to Home Screen</em>).</li>
+            <li>Nhấn <strong>Thêm</strong> ở góc trên bên phải để hoàn tất.</li>
+          </ol>
+        </div>
+        <div>
+          <div style="font-weight:800;color:var(--brown-dark);margin-bottom:4px;">2. Trên điện thoại Android (Chrome / Cốc Cốc)</div>
+          <ol style="margin:4px 0 0 18px;padding:0;">
+            <li>Mở trang web bằng trình duyệt <strong>Chrome</strong> (hoặc Cốc Cốc).</li>
+            <li>Nhấn vào biểu tượng <strong>Menu ba chấm</strong> (<strong>⋮</strong>) ở góc trên bên phải.</li>
+            <li>Chọn <strong>Thêm vào màn hình chính</strong> (<em>Add to Home screen</em>) hoặc <strong>Cài đặt ứng dụng</strong>.</li>
+            <li>Xác nhận <strong>Thêm</strong> / <strong>Cài đặt</strong> để đưa biểu tượng ra màn hình chính.</li>
+          </ol>
+        </div>
+      </div>
     </div>
   </div>
 </div>
@@ -1324,8 +1353,8 @@ def api_tts():
 @app.route("/manifest.json")
 def manifest():
     data = {
-        "name": "Topic-Based Vocabulary Study",
-        "short_name": "Vocab Study",
+        "name": "Học Từ Vựng Theo Chủ Đề",
+        "short_name": "Học Từ Vựng",
         "start_url": "/",
         "display": "standalone",
         "background_color": "#3B2314",
