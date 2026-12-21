@@ -432,6 +432,14 @@ GIAO_DIEN = """
     let chiSoCau = 0;
     let soCauDung = 0;
 
+    function lamSachNghiaDeHienThi(chu) {
+      if (!chu) return "";
+      return String(chu)
+        .replace(/\\(\\s*bản\\s*mở\\s*rộng(?:\\s*\\d+)?\\s*\\)/gi, "")
+        .replace(/\\s+/g, " ")
+        .trim();
+    }
+
     function lamSachTuDeDoc(chu) {
       if (!chu) return "";
       return String(chu)
@@ -516,13 +524,21 @@ GIAO_DIEN = """
       const khoi = document.getElementById("khoiBaiTest");
       if (khoi) khoi.open = true;
 
-      const dsCauHoi = tronMang(DU_LIEU_TEST_CHU_DE).slice(0, 1000);
-      const nganHangDapAn = DU_LIEU_TEST_CHU_DE.map((x) => x.nghia).filter(Boolean);
+      const danhSachSach = DU_LIEU_TEST_CHU_DE.map((item, idx) => ({
+        ...item,
+        _key: item.id !== undefined && item.id !== null ? String(item.id) : `idx_${idx}`,
+        tu: lamSachTuDeDoc(item.tu || ""),
+        nghia: lamSachNghiaDeHienThi(item.nghia || ""),
+        vi_du: lamSachViDuDeDoc(item.vi_du || ""),
+      }));
+
+      const dsCauHoi = tronMang(danhSachSach);
+      const nganHangDapAn = danhSachSach.map((x) => x.nghia).filter(Boolean);
 
       cauHoiTest = dsCauHoi.map((item) => {
         const dapAnDung = item.nghia || "";
         const nhieu = tronMang(
-          DU_LIEU_TEST_CHU_DE.filter((x) => x.id !== item.id && x.nghia)
+          danhSachSach.filter((x) => x._key !== item._key && x.nghia && x.nghia !== dapAnDung)
         )
           .slice(0, 3)
           .map((x) => x.nghia);
@@ -530,15 +546,15 @@ GIAO_DIEN = """
         if (nhieu.length < 3) {
           for (const g of tronMang(nganHangDapAn)) {
             if (nhieu.length >= 3) break;
-            if (g !== dapAnDung && !nhieu.includes(g)) nhieu.push(g);
+            if (g && g !== dapAnDung && !nhieu.includes(g)) nhieu.push(g);
           }
         }
 
         const luaChon = tronMang([dapAnDung, ...nhieu]);
         return {
-          tu: lamSachTuDeDoc(item.tu || ""),
+          tu: item.tu,
           phien_am: item.phien_am || "",
-          vi_du: lamSachViDuDeDoc(item.vi_du || ""),
+          vi_du: item.vi_du,
           dapAnDung,
           luaChon,
         };
@@ -671,6 +687,13 @@ def _gan_cookie_user(response, user_id):
     return response
 
 
+def _lam_sach_nghia_chuoi(nghia):
+    if not nghia:
+        return ""
+    sach = re.sub(r"\(\s*bản\s*mở\s*rộng(?:\s*\d+)?\s*\)", "", str(nghia), flags=re.IGNORECASE)
+    return re.sub(r"\s+", " ", sach).strip()
+
+
 def _lam_sach_tu_chuoi(tu):
     if not tu:
         return ""
@@ -698,6 +721,7 @@ def _tai_tu_va_trang_thai(user_id):
             continue
         ban_sao = dict(item)
         ban_sao["tu"] = _lam_sach_tu_chuoi(ban_sao.get("tu", ""))
+        ban_sao["nghia"] = _lam_sach_nghia_chuoi(ban_sao.get("nghia", ""))
         ban_sao["vi_du"] = _lam_sach_vi_du_chuoi(ban_sao.get("vi_du", ""))
         if ban_sao.get("chu_de") is not None:
             ban_sao["chu_de"] = str(ban_sao.get("chu_de")).strip()
@@ -1045,7 +1069,7 @@ def them_tu_moi():
     try:
         danh_sach_tu, trang_thai = _tai_tu_va_trang_thai(user_id)
         tu = _lam_sach_tu_chuoi(request.form.get("tu", "").strip())
-        nghia = request.form.get("nghia", "").strip()
+        nghia = _lam_sach_nghia_chuoi(request.form.get("nghia", "").strip())
         chu_de = request.form.get("chu_de", "").strip() or "Du lịch"
         phien_am = request.form.get("phien_am", "").strip() or ""
         vi_du = _lam_sach_vi_du_chuoi(
