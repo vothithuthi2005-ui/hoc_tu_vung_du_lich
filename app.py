@@ -925,6 +925,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
 <audio id="audioPlayer" preload="none"></audio>
 
 <script>
+  const ALL_WORDS = {{ word_list|tojson }};
   const FILTERED_WORDS = {{ filtered_words|tojson }};
   const ANSWER_BANK = {{ answer_bank|tojson }};
   let currentAudio = null;
@@ -982,6 +983,9 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     }
   }
 
+  let currentQuizCorrectAnswer = "";
+  let currentQuizWord = "";
+
   function startQuiz() {
     const panel = document.getElementById("panelQuiz");
     const container = document.getElementById("quizContent");
@@ -992,41 +996,67 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     });
     panel.classList.add("show");
 
-    const pool = FILTERED_WORDS.filter(w => w.word && w.meaning);
+    const sourceList = (Array.isArray(FILTERED_WORDS) && FILTERED_WORDS.length > 0)
+      ? FILTERED_WORDS
+      : (Array.isArray(ALL_WORDS) ? ALL_WORDS : []);
+    const pool = sourceList.filter(w => w && w.word && w.meaning);
+
     if (!pool.length) {
       container.innerHTML = "<div style='font-size:14px;color:var(--muted);'>Not enough vocabulary words to generate a quiz question.</div>";
       return;
     }
 
     const item = pool[Math.floor(Math.random() * pool.length)];
-    const correctAnswer = item.meaning;
+    currentQuizWord = String(item.word || "");
+    currentQuizCorrectAnswer = String(item.meaning || "");
 
-    const distractorPool = ANSWER_BANK.filter(m => m && m !== correctAnswer);
-    const shuffledDistractors = [...distractorPool].sort(() => Math.random() - 0.5).slice(0, 3);
-    const choices = [correctAnswer, ...shuffledDistractors].sort(() => Math.random() - 0.5);
+    const distractorSource = (Array.isArray(ANSWER_BANK) && ANSWER_BANK.length > 0)
+      ? ANSWER_BANK
+      : pool.map(w => w.meaning);
+    const distractorPool = [...new Set(distractorSource.filter(m => m && String(m) !== currentQuizCorrectAnswer))];
+    const shuffledDistractors = distractorPool.sort(() => Math.random() - 0.5).slice(0, 3);
+    const choices = [currentQuizCorrectAnswer, ...shuffledDistractors].sort(() => Math.random() - 0.5);
 
     let html = `
       <div style="margin-bottom:10px;font-size:14px;color:var(--muted);">Choose the correct meaning for:</div>
       <div style="font-size:22px;font-weight:800;color:var(--brown-dark);margin-bottom:12px;">
-        ${escapeHtml(item.word)}
-        <button type="button" class="btn btn-soft" style="margin-left:8px;padding:5px 10px;" onclick="speakText(${JSON.stringify(item.word)}, 'en')">🔊</button>
+        ${escapeHtml(currentQuizWord)}
+        <button type="button" class="btn btn-soft" id="quizListenBtn" style="margin-left:8px;padding:5px 10px;">🔊</button>
       </div>
     `;
 
     choices.forEach((opt, idx) => {
-      html += `<button type="button" class="quiz-option" data-idx="${idx}" data-answer="${escapeAttr(opt)}" onclick="selectAnswer(this, ${idx === choices.indexOf(correctAnswer)}, ${JSON.stringify(correctAnswer)})">${escapeHtml(opt)}</button>`;
+      html += `<button type="button" class="quiz-option" data-idx="${idx}" data-answer="${escapeAttr(opt)}">${escapeHtml(opt)}</button>`;
     });
 
     html += `<div id="quizFeedback" style="margin-top:8px;font-size:13px;font-weight:700;"></div>`;
-    html += `<div style="margin-top:10px;"><button type="button" class="btn btn-gold" onclick="startQuiz()">Next Question</button></div>`;
+    html += `<div style="margin-top:10px;"><button type="button" class="btn btn-gold" id="quizNextBtn">Next Question</button></div>`;
     container.innerHTML = html;
+
+    const listenBtn = document.getElementById("quizListenBtn");
+    if (listenBtn) {
+      listenBtn.addEventListener("click", () => speakText(currentQuizWord, "en"));
+    }
+
+    const optionBtns = container.querySelectorAll(".quiz-option");
+    optionBtns.forEach(btn => {
+      btn.addEventListener("click", () => {
+        const chosen = btn.dataset.answer || "";
+        selectAnswer(btn, chosen === currentQuizCorrectAnswer, currentQuizCorrectAnswer);
+      });
+    });
+
+    const nextBtn = document.getElementById("quizNextBtn");
+    if (nextBtn) {
+      nextBtn.addEventListener("click", startQuiz);
+    }
   }
 
   function selectAnswer(btn, isCorrect, correctAnswer) {
     const allBtns = document.querySelectorAll("#quizContent .quiz-option");
     allBtns.forEach(b => {
       b.disabled = true;
-      if (b.dataset.answer === correctAnswer) {
+      if ((b.dataset.answer || "") === correctAnswer) {
         b.classList.add("correct");
       }
     });
