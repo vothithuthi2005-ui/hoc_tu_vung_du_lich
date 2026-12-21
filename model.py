@@ -20,133 +20,133 @@ def _parse_iso(ts: str | None) -> float | None:
         return None
 
 
-def tai_du_lieu(duong_dan: str) -> list:
-    if not duong_dan or not os.path.exists(duong_dan):
+def load_data(file_path: str) -> list:
+    if not file_path or not os.path.exists(file_path):
         return []
     try:
-        with open(duong_dan, "r", encoding="utf-8") as f:
+        with open(file_path, "r", encoding="utf-8") as f:
             data = json.load(f)
         if isinstance(data, list):
             return data
         if isinstance(data, dict) and isinstance(data.get("words"), list):
             return data["words"]
     except Exception as err:
-        print("Loi tai du lieu tu vung:", err)
+        print("Error loading vocabulary data:", err)
     return []
 
 
-def luu_du_lieu(duong_dan: str, danh_sach_tu: list) -> None:
-    if not duong_dan:
+def save_data(file_path: str, word_list: list) -> None:
+    if not file_path:
         return
     try:
-        thu_muc = os.path.dirname(duong_dan)
-        if thu_muc:
-            os.makedirs(thu_muc, exist_ok=True)
-        with open(duong_dan, "w", encoding="utf-8") as f:
-            json.dump(danh_sach_tu, f, ensure_ascii=False, indent=2)
+        folder = os.path.dirname(file_path)
+        if folder:
+            os.makedirs(folder, exist_ok=True)
+        with open(file_path, "w", encoding="utf-8") as f:
+            json.dump(word_list, f, ensure_ascii=False, indent=2)
     except Exception as err:
-        print("Loi luu du lieu tu vung:", err)
+        print("Error saving vocabulary data:", err)
 
 
-def tai_trang_thai(duong_dan: str | None = None) -> dict:
-    mac_dinh = {
-        "chu_de_dang_chon": "ALL",
-        "tu_hien_tai_id": None,
-        "che_do_gon": False,
-        "anh_nen": "/static/bg_default.jpg",
-        "chuoi_dung": 0,
-        "tong_luot_on": 0,
+def load_state(file_path: str | None = None) -> dict:
+    default_state = {
+        "selected_topic": "ALL",
+        "current_word_id": None,
+        "compact_mode": False,
+        "bg_image": "/static/bg_default.jpg",
+        "streak": 0,
+        "total_reviews": 0,
     }
-    if duong_dan and os.path.exists(duong_dan):
+    if file_path and os.path.exists(file_path):
         try:
-            with open(duong_dan, "r", encoding="utf-8") as f:
+            with open(file_path, "r", encoding="utf-8") as f:
                 data = json.load(f)
                 if isinstance(data, dict):
-                    mac_dinh.update(data)
+                    default_state.update(data)
         except Exception as err:
-            print("Loi tai trang thai:", err)
-    return mac_dinh
+            print("Error loading state:", err)
+    return default_state
 
 
-def luu_trang_thai(duong_dan: str, trang_thai: dict) -> None:
-    if not duong_dan:
+def save_state(file_path: str, state: dict) -> None:
+    if not file_path:
         return
     try:
-        thu_muc = os.path.dirname(duong_dan)
-        if thu_muc:
-            os.makedirs(thu_muc, exist_ok=True)
-        with open(duong_dan, "w", encoding="utf-8") as f:
-            json.dump(trang_thai, f, ensure_ascii=False, indent=2)
+        folder = os.path.dirname(file_path)
+        if folder:
+            os.makedirs(folder, exist_ok=True)
+        with open(file_path, "w", encoding="utf-8") as f:
+            json.dump(state, f, ensure_ascii=False, indent=2)
     except Exception as err:
-        print("Loi luu trang thai:", err)
+        print("Error saving state:", err)
 
 
-def lay_danh_sach_chu_de(danh_sach_tu: list) -> list:
-    ds = []
-    for tu in danh_sach_tu or []:
-        if not isinstance(tu, dict):
+def get_topic_list(word_list: list) -> list:
+    topics = []
+    for item in word_list or []:
+        if not isinstance(item, dict):
             continue
-        cd = (tu.get("topic") or "General").strip()
-        if cd and cd not in ds:
-            ds.append(cd)
-    return ds
+        topic = (item.get("topic") or "General").strip()
+        if topic and topic not in topics:
+            topics.append(topic)
+    return topics
 
 
-def lay_tu_trong_chu_de(danh_sach_tu: list, chu_de: str | None) -> list:
-    if not isinstance(danh_sach_tu, list):
+def get_words_in_topic(word_list: list, topic: str | None) -> list:
+    if not isinstance(word_list, list):
         return []
-    cd = (chu_de or "ALL").strip()
-    if not cd or cd == "ALL":
-        return [t for t in danh_sach_tu if isinstance(t, dict)]
+    t = (topic or "ALL").strip()
+    if not t or t == "ALL":
+        return [w for w in word_list if isinstance(w, dict)]
     return [
-        t for t in danh_sach_tu
-        if isinstance(t, dict) and (t.get("topic") or "General").strip() == cd
+        w for w in word_list
+        if isinstance(w, dict) and (w.get("topic") or "General").strip() == t
     ]
 
 
-def lay_tu_theo_id(danh_sach_tu: list, word_id) -> dict | None:
-    if word_id is None or not isinstance(danh_sach_tu, list):
+def get_word_by_id(word_list: list, word_id) -> dict | None:
+    if word_id is None or not isinstance(word_list, list):
         return None
-    for tu in danh_sach_tu:
-        if isinstance(tu, dict) and tu.get("id") == word_id:
-            return tu
+    for item in word_list:
+        if isinstance(item, dict) and item.get("id") == word_id:
+            return item
     return None
 
 
-def _tinh_do_nho_hien_tai(tu: dict, now_ts: float) -> float:
+def _compute_retrievability(word: dict, now_ts: float) -> float:
     """
-    Mo hinh suy giam tri nho R(t) = exp(-delta_t / S_eff),
-    trong do S_eff = max(0.25, S / (1 + 0.25 * (D - 1))).
+    Memory decay model: R(t) = exp(-delta_t / S_eff),
+    where S_eff = max(0.25, S / (1 + 0.25 * (D - 1))).
     """
-    s = float(tu.get("stability", 1.0) or 1.0)
-    d = float(tu.get("difficulty", 1.0) or 1.0)
+    s = float(word.get("stability", 1.0) or 1.0)
+    d = float(word.get("difficulty", 1.0) or 1.0)
     s_eff = max(0.25, s / (1.0 + 0.25 * max(0.0, d - 1.0)))
 
-    last_ts = _parse_iso(tu.get("last_reviewed"))
+    last_ts = _parse_iso(word.get("last_reviewed"))
     if last_ts is None:
-        return 0.0 if not tu.get("mastered") else 0.7
+        return 0.0 if not word.get("mastered") else 0.7
 
     delta_days = max(0.0, (now_ts - last_ts) / 86400.0)
     return math.exp(-delta_days / s_eff)
 
 
-def lay_tu_hien_tai(danh_sach_tu: list, trang_thai: dict) -> dict | None:
-    chu_de = (trang_thai or {}).get("chu_de_dang_chon", "ALL")
-    ds_loc = lay_tu_trong_chu_de(danh_sach_tu, chu_de)
-    if not ds_loc:
+def get_current_word(word_list: list, state: dict) -> dict | None:
+    topic = (state or {}).get("selected_topic", "ALL")
+    filtered = get_words_in_topic(word_list, topic)
+    if not filtered:
         return None
 
-    hien_tai_id = (trang_thai or {}).get("tu_hien_tai_id")
-    if hien_tai_id is not None:
-        for tu in ds_loc:
-            if tu.get("id") == hien_tai_id:
-                return tu
+    current_id = (state or {}).get("current_word_id")
+    if current_id is not None:
+        for item in filtered:
+            if item.get("id") == current_id:
+                return item
 
-    return ds_loc[0]
+    return filtered[0]
 
 
-def tao_tu_moi(
-    danh_sach_tu: list,
+def create_new_word(
+    word_list: list,
     word: str,
     meaning: str,
     topic: str = "General",
@@ -157,14 +157,14 @@ def tao_tu_moi(
     level: str = "",
 ) -> dict:
     max_id = 0
-    for tu in danh_sach_tu or []:
-        if isinstance(tu, dict):
+    for item in word_list or []:
+        if isinstance(item, dict):
             try:
-                max_id = max(max_id, int(tu.get("id", 0)))
+                max_id = max(max_id, int(item.get("id", 0)))
             except (TypeError, ValueError):
                 pass
 
-    tu_moi = {
+    new_word = {
         "id": max_id + 1,
         "word": (word or "").strip(),
         "meaning": (meaning or "").strip(),
@@ -181,140 +181,138 @@ def tao_tu_moi(
         "difficulty": 1.0,
         "last_reviewed": None,
     }
-    danh_sach_tu.append(tu_moi)
-    return tu_moi
+    word_list.append(new_word)
+    return new_word
 
 
-def _chon_tu_uu_tien_tiep_theo(ds_loc: list, current_id) -> int | None:
-    if not ds_loc:
+def _pick_next_priority_word(filtered: list, current_id) -> int | None:
+    if not filtered:
         return None
-    if len(ds_loc) == 1:
-        return ds_loc[0].get("id")
+    if len(filtered) == 1:
+        return filtered[0].get("id")
 
     now_ts = datetime.now(timezone.utc).timestamp()
-    ung_vien = [t for t in ds_loc if t.get("id") != current_id] or ds_loc
+    candidates = [w for w in filtered if w.get("id") != current_id] or filtered
 
-    # Uu tien tu chua thuoc / do nho thap nhat
-    ung_vien.sort(
-        key=lambda t: (
-            1 if t.get("mastered") else 0,
-            _tinh_do_nho_hien_tai(t, now_ts),
-            int(t.get("reps", 0) or 0),
-            int(t.get("id", 0) or 0),
+    candidates.sort(
+        key=lambda w: (
+            1 if w.get("mastered") else 0,
+            _compute_retrievability(w, now_ts),
+            int(w.get("reps", 0) or 0),
+            int(w.get("id", 0) or 0),
         )
     )
-    return ung_vien[0].get("id")
+    return candidates[0].get("id")
 
 
-def cap_nhat_sau_thao_tac(danh_sach_tu: list, trang_thai: dict, da_nho: bool) -> dict:
-    if not isinstance(trang_thai, dict):
-        trang_thai = tai_trang_thai()
+def update_after_review(word_list: list, state: dict, remembered: bool) -> dict:
+    if not isinstance(state, dict):
+        state = load_state()
 
-    tu = lay_tu_hien_tai(danh_sach_tu, trang_thai)
-    chu_de = trang_thai.get("chu_de_dang_chon", "ALL")
-    ds_loc = lay_tu_trong_chu_de(danh_sach_tu, chu_de)
+    word = get_current_word(word_list, state)
+    topic = state.get("selected_topic", "ALL")
+    filtered = get_words_in_topic(word_list, topic)
 
-    trang_thai["tong_luot_on"] = int(trang_thai.get("tong_luot_on", 0) or 0) + 1
+    state["total_reviews"] = int(state.get("total_reviews", 0) or 0) + 1
 
-    if tu is not None:
-        s = float(tu.get("stability", 1.0) or 1.0)
-        d = float(tu.get("difficulty", 1.0) or 1.0)
-        reps = int(tu.get("reps", 0) or 0)
-        lapses = int(tu.get("lapses", 0) or 0)
+    if word is not None:
+        s = float(word.get("stability", 1.0) or 1.0)
+        d = float(word.get("difficulty", 1.0) or 1.0)
+        reps = int(word.get("reps", 0) or 0)
+        lapses = int(word.get("lapses", 0) or 0)
 
-        if da_nho:
+        if remembered:
             reps += 1
             s = round(min(365.0, s * 1.8 + 0.5), 2)
             d = round(max(1.0, d - 0.1), 2)
-            tu["mastered"] = True
-            trang_thai["chuoi_dung"] = int(trang_thai.get("chuoi_dung", 0) or 0) + 1
-            trang_thai["tu_hien_tai_id"] = _chon_tu_uu_tien_tiep_theo(ds_loc, tu.get("id"))
+            word["mastered"] = True
+            state["streak"] = int(state.get("streak", 0) or 0) + 1
+            state["current_word_id"] = _pick_next_priority_word(filtered, word.get("id"))
         else:
             lapses += 1
             s = round(max(0.5, s * 0.5), 2)
             d = round(min(5.0, d + 0.3), 2)
-            tu["mastered"] = False
-            trang_thai["chuoi_dung"] = 0
-            trang_thai["tu_hien_tai_id"] = tu.get("id")
+            word["mastered"] = False
+            state["streak"] = 0
+            state["current_word_id"] = word.get("id")
 
-        tu["reps"] = reps
-        tu["lapses"] = lapses
-        tu["stability"] = s
-        tu["difficulty"] = d
-        tu["last_reviewed"] = _now_iso()
+        word["reps"] = reps
+        word["lapses"] = lapses
+        word["stability"] = s
+        word["difficulty"] = d
+        word["last_reviewed"] = _now_iso()
 
-    return trang_thai
+    return state
 
 
-def lay_thong_ke(danh_sach_tu: list, chu_de: str = "ALL") -> dict:
-    ds_loc = lay_tu_trong_chu_de(danh_sach_tu, chu_de)
-    tong_so_tu = len(ds_loc)
-    da_thuoc = sum(1 for t in ds_loc if t.get("mastered"))
-    can_on = max(0, tong_so_tu - da_thuoc)
-    chuoi_dung = max((int(t.get("reps", 0) or 0) for t in ds_loc if t.get("mastered")), default=0)
+def get_stats(word_list: list, topic: str = "ALL") -> dict:
+    filtered = get_words_in_topic(word_list, topic)
+    total_words = len(filtered)
+    mastered_count = sum(1 for w in filtered if w.get("mastered"))
+    due_count = max(0, total_words - mastered_count)
+    streak = max((int(w.get("reps", 0) or 0) for w in filtered if w.get("mastered")), default=0)
     return {
-        "tong_so_tu": tong_so_tu,
-        "da_thuoc": da_thuoc,
-        "can_on": can_on,
-        "chuoi_dung": chuoi_dung,
+        "total_words": total_words,
+        "mastered_count": mastered_count,
+        "due_count": due_count,
+        "streak": streak,
     }
 
 
-def lay_tinh_kha_nang(danh_sach_tu: list, chu_de: str = "ALL") -> dict:
-    ds_loc = lay_tu_trong_chu_de(danh_sach_tu, chu_de)
-    if not ds_loc:
-        return {"do_nho_trung_binh": 0.0, "ty_le_thuoc": 0.0}
+def get_memory_metrics(word_list: list, topic: str = "ALL") -> dict:
+    filtered = get_words_in_topic(word_list, topic)
+    if not filtered:
+        return {"avg_retention": 0.0, "mastery_rate": 0.0}
     now_ts = datetime.now(timezone.utc).timestamp()
-    avg_r = sum(_tinh_do_nho_hien_tai(t, now_ts) for t in ds_loc) / len(ds_loc)
-    ty_le = sum(1 for t in ds_loc if t.get("mastered")) / len(ds_loc)
+    avg_r = sum(_compute_retrievability(w, now_ts) for w in filtered) / len(filtered)
+    rate = sum(1 for w in filtered if w.get("mastered")) / len(filtered)
     return {
-        "do_nho_trung_binh": round(avg_r * 100, 1),
-        "ty_le_thuoc": round(ty_le * 100, 1),
+        "avg_retention": round(avg_r * 100, 1),
+        "mastery_rate": round(rate * 100, 1),
     }
 
 
-def tinh_chu_ky_on_tap(danh_sach_tu: list, chu_de: str = "ALL") -> list:
-    ds_loc = lay_tu_trong_chu_de(danh_sach_tu, chu_de)
-    ket_qua = []
-    for t in ds_loc:
-        s = float(t.get("stability", 1.0) or 1.0)
-        d = float(t.get("difficulty", 1.0) or 1.0)
+def compute_review_schedule(word_list: list, topic: str = "ALL") -> list:
+    filtered = get_words_in_topic(word_list, topic)
+    result = []
+    for w in filtered:
+        s = float(w.get("stability", 1.0) or 1.0)
+        d = float(w.get("difficulty", 1.0) or 1.0)
         s_eff = max(0.25, s / (1.0 + 0.25 * max(0.0, d - 1.0)))
-        # Khoang cach on toi uu khi R ~ 0.8 -> delta_t = -s_eff * ln(0.8)
-        goi_y_ngay = round(max(0.25, -s_eff * math.log(0.8)), 2)
-        ket_qua.append({"id": t.get("id"), "word": t.get("word"), "goi_y_ngay": goi_y_ngay})
-    return ket_qua
+        suggested_days = round(max(0.25, -s_eff * math.log(0.8)), 2)
+        result.append({"id": w.get("id"), "word": w.get("word"), "suggested_days": suggested_days})
+    return result
 
 
-def lay_bang_xep_hang(danh_sach_tu: list) -> list:
-    ds = [t for t in (danh_sach_tu or []) if isinstance(t, dict)]
-    ds.sort(
-        key=lambda t: (
-            int(t.get("reps", 0) or 0),
-            float(t.get("stability", 1.0) or 1.0),
+def get_leaderboard(word_list: list) -> list:
+    items = [w for w in (word_list or []) if isinstance(w, dict)]
+    items.sort(
+        key=lambda w: (
+            int(w.get("reps", 0) or 0),
+            float(w.get("stability", 1.0) or 1.0),
         ),
         reverse=True,
     )
-    return ds[:10]
+    return items[:10]
 
 
-def kiem_tra_hoan_thanh_chu_de(danh_sach_tu: list, chu_de: str = "ALL") -> bool:
-    ds_loc = lay_tu_trong_chu_de(danh_sach_tu, chu_de)
-    if not ds_loc:
+def is_topic_completed(word_list: list, topic: str = "ALL") -> bool:
+    filtered = get_words_in_topic(word_list, topic)
+    if not filtered:
         return False
-    return all(bool(t.get("mastered")) for t in ds_loc)
+    return all(bool(w.get("mastered")) for w in filtered)
 
 
-def dat_lai_chu_de(danh_sach_tu: list, trang_thai: dict, chu_de: str = "ALL") -> None:
-    ds_loc = lay_tu_trong_chu_de(danh_sach_tu, chu_de)
-    for t in ds_loc:
-        t["mastered"] = False
-        t["reps"] = 0
-        t["lapses"] = 0
-        t["stability"] = 1.0
-        t["difficulty"] = 1.0
-        t["last_reviewed"] = None
+def reset_topic(word_list: list, state: dict, topic: str = "ALL") -> None:
+    filtered = get_words_in_topic(word_list, topic)
+    for w in filtered:
+        w["mastered"] = False
+        w["reps"] = 0
+        w["lapses"] = 0
+        w["stability"] = 1.0
+        w["difficulty"] = 1.0
+        w["last_reviewed"] = None
 
-    if isinstance(trang_thai, dict) and ds_loc:
-        trang_thai["tu_hien_tai_id"] = ds_loc[0].get("id")
-        trang_thai["chuoi_dung"] = 0
+    if isinstance(state, dict) and filtered:
+        state["current_word_id"] = filtered[0].get("id")
+        state["streak"] = 0

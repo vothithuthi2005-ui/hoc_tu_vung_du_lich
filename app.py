@@ -18,22 +18,22 @@ except Exception:
     Image = None
 
 from model import (
-    tai_du_lieu,
-    luu_du_lieu,
-    tai_trang_thai,
-    luu_trang_thai,
-    tao_tu_moi,
-    lay_tu_hien_tai,
-    lay_tu_theo_id,
-    cap_nhat_sau_thao_tac,
-    lay_thong_ke,
-    lay_danh_sach_chu_de,
-    lay_tu_trong_chu_de,
-    lay_tinh_kha_nang,
-    tinh_chu_ky_on_tap,
-    lay_bang_xep_hang,
-    kiem_tra_hoan_thanh_chu_de,
-    dat_lai_chu_de,
+    load_data,
+    save_data,
+    load_state,
+    save_state,
+    create_new_word,
+    get_current_word,
+    get_word_by_id,
+    update_after_review,
+    get_stats,
+    get_topic_list,
+    get_words_in_topic,
+    get_memory_metrics,
+    compute_review_schedule,
+    get_leaderboard,
+    is_topic_completed,
+    reset_topic,
 )
 
 app = Flask(__name__)
@@ -41,68 +41,141 @@ app = Flask(__name__)
 DATA_DIR = os.environ.get("DATA_DIR", ".")
 os.makedirs(DATA_DIR, exist_ok=True)
 
-DUONG_DAN_DU_LIEU = os.path.join(DATA_DIR, "words_travel.json")
-THU_MUC_UPLOAD = os.path.join("static", "uploads")
-THU_MUC_CACHE_MP3 = os.path.join("static", "audio_cache")
-os.makedirs(THU_MUC_UPLOAD, exist_ok=True)
-os.makedirs(THU_MUC_CACHE_MP3, exist_ok=True)
+DATA_FILE_PATH = os.path.join(DATA_DIR, "words_travel.json")
+UPLOAD_DIR = os.path.join("static", "uploads")
+AUDIO_CACHE_DIR = os.path.join("static", "audio_cache")
+os.makedirs(UPLOAD_DIR, exist_ok=True)
+os.makedirs(AUDIO_CACHE_DIR, exist_ok=True)
 
-ANH_NEN_MAC_DINH = "/static/bg_default.jpg"
-DINH_DANG_ANH_CHO_PHEP = {"png", "jpg", "jpeg", "webp"}
+DEFAULT_BG_IMAGE = "/static/bg_default.jpg"
+ALLOWED_IMAGE_EXTS = {"png", "jpg", "jpeg", "webp"}
+
+DEFAULT_SAMPLE_WORDS = [
+    {
+        "id": 1,
+        "word": "boarding pass",
+        "meaning": "thẻ lên máy bay",
+        "topic": "Travel",
+        "example": "Please have your boarding pass ready at the security check.",
+        "example_vi": "Vui lòng chuẩn bị sẵn thẻ lên máy bay ở cổng kiểm tra an ninh.",
+        "ipa": "/ˈbɔː.dɪŋ pɑːs/",
+        "pos": "noun",
+        "level": "A2",
+        "mastered": False,
+        "reps": 0,
+        "lapses": 0,
+        "stability": 1.0,
+        "difficulty": 1.0,
+        "last_reviewed": None,
+    },
+    {
+        "id": 2,
+        "word": "itinerary",
+        "meaning": "lịch trình chuyến đi",
+        "topic": "Travel",
+        "example": "We finalized our itinerary for the four-day coastal trip.",
+        "example_vi": "Chúng tôi đã chốt lịch trình cho chuyến đi biển bốn ngày.",
+        "ipa": "/aɪˈtɪn.ər.ər.i/",
+        "pos": "noun",
+        "level": "B1",
+        "mastered": False,
+        "reps": 0,
+        "lapses": 0,
+        "stability": 1.0,
+        "difficulty": 1.0,
+        "last_reviewed": None,
+    },
+    {
+        "id": 3,
+        "word": "accommodation",
+        "meaning": "chỗ ở / lưu trú",
+        "topic": "Travel",
+        "example": "Accommodation near the beach sells out quickly in summer.",
+        "example_vi": "Chỗ ở gần bãi biển hết phòng rất nhanh vào mùa hè.",
+        "ipa": "/əˌkɒm.əˈdeɪ.ʃən/",
+        "pos": "noun",
+        "level": "B1",
+        "mastered": False,
+        "reps": 0,
+        "lapses": 0,
+        "stability": 1.0,
+        "difficulty": 1.0,
+        "last_reviewed": None,
+    },
+    {
+        "id": 4,
+        "word": "currency exchange",
+        "meaning": "đổi tiền tệ",
+        "topic": "Travel",
+        "example": "You can find a currency exchange counter at the arrivals hall.",
+        "example_vi": "Bạn có thể tìm quầy đổi tiền tệ ở sảnh đến.",
+        "ipa": "/ˈkʌr.ən.si ɪksˈtʃeɪndʒ/",
+        "pos": "noun phrase",
+        "level": "A2",
+        "mastered": False,
+        "reps": 0,
+        "lapses": 0,
+        "stability": 1.0,
+        "difficulty": 1.0,
+        "last_reviewed": None,
+    },
+]
 
 
-def _lay_duong_dan_trang_thai(user_id: str) -> str:
-    ma_sach = "".join(c for c in (user_id or "") if c.isalnum())
-    if not ma_sach:
-        ma_sach = "default"
-    return os.path.join(DATA_DIR, f"state_{ma_sach}.json")
+def _get_user_state_path(user_id: str) -> str:
+    clean_id = "".join(c for c in (user_id or "") if c.isalnum())
+    if not clean_id:
+        clean_id = "default"
+    return os.path.join(DATA_DIR, f"state_{clean_id}.json")
 
 
-def _doc_trang_thai_nguoi_dung(user_id: str) -> dict:
-    duong_dan = _lay_duong_dan_trang_thai(user_id)
-    if os.path.exists(duong_dan):
+def _read_user_state(user_id: str) -> dict:
+    path = _get_user_state_path(user_id)
+    if os.path.exists(path):
         try:
-            with open(duong_dan, "r", encoding="utf-8") as f:
+            with open(path, "r", encoding="utf-8") as f:
                 data = json.load(f)
                 if isinstance(data, dict):
-                    return data
+                    merged = load_state()
+                    merged.update(data)
+                    return merged
         except Exception as err:
-            print("Loi doc state nguoi dung:", err)
-    return tai_trang_thai()
+            print("Error reading user state:", err)
+    return load_state()
 
 
-def _ghi_trang_thai_nguoi_dung(user_id: str, trang_thai: dict) -> None:
-    duong_dan = _lay_duong_dan_trang_thai(user_id)
+def _write_user_state(user_id: str, state: dict) -> None:
+    path = _get_user_state_path(user_id)
     try:
-        with open(duong_dan, "w", encoding="utf-8") as f:
-            json.dump(trang_thai, f, ensure_ascii=False, indent=2)
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(state, f, ensure_ascii=False, indent=2)
     except Exception as err:
-        print("Loi ghi state nguoi dung:", err)
+        print("Error writing user state:", err)
 
 
-def _xoa_file_anh_cu(anh_nen_hien_tai: str) -> None:
-    if not anh_nen_hien_tai or anh_nen_hien_tai == ANH_NEN_MAC_DINH:
+def _delete_old_bg_file(current_bg: str) -> None:
+    if not current_bg or current_bg == DEFAULT_BG_IMAGE:
         return
     prefix = "/static/uploads/"
-    if anh_nen_hien_tai.startswith(prefix):
-        ten_file = secure_filename(anh_nen_hien_tai[len(prefix):])
-        if ten_file:
-            duong_dan = os.path.join(THU_MUC_UPLOAD, ten_file)
-            if os.path.isfile(duong_dan):
+    if current_bg.startswith(prefix):
+        filename = secure_filename(current_bg[len(prefix):])
+        if filename:
+            full_path = os.path.join(UPLOAD_DIR, filename)
+            if os.path.isfile(full_path):
                 try:
-                    os.remove(duong_dan)
+                    os.remove(full_path)
                 except Exception as err:
-                    print("Loi xoa anh nen cu:", err)
+                    print("Error removing old background image:", err)
 
 
-def _kiem_tra_file_anh_hop_le(file_storage) -> bool:
+def _is_valid_image_file(file_storage) -> bool:
     if not file_storage or not file_storage.filename:
         return False
-    ten_file = secure_filename(file_storage.filename)
-    if "." not in ten_file:
+    filename = secure_filename(file_storage.filename)
+    if "." not in filename:
         return False
-    ext = ten_file.rsplit(".", 1)[1].lower()
-    if ext not in DINH_DANG_ANH_CHO_PHEP:
+    ext = filename.rsplit(".", 1)[1].lower()
+    if ext not in ALLOWED_IMAGE_EXTS:
         return False
 
     if Image is not None:
@@ -122,14 +195,14 @@ def _kiem_tra_file_anh_hop_le(file_storage) -> bool:
     return True
 
 
-def _lam_sach_tu_chuoi(text: str) -> str:
+def _clean_word_str(text: str) -> str:
     s = (text or "").strip()
     s = re.sub(r"\s*\([^)]*\)\s*", " ", s)
     s = re.sub(r"\s+", " ", s).strip()
     return s
 
 
-def _lam_sach_nghia_chuoi(text: str) -> str:
+def _clean_meaning_str(text: str) -> str:
     s = (text or "").strip()
     s = re.sub(r"\s*\([^)]*\)\s*", " ", s)
     s = re.sub(r"\s*/\s*", " / ", s)
@@ -137,53 +210,77 @@ def _lam_sach_nghia_chuoi(text: str) -> str:
     return s
 
 
-def _lam_sach_vi_du_chuoi(text: str) -> str:
+def _clean_example_str(text: str) -> str:
     s = (text or "").strip()
     s = re.sub(r"\s+", " ", s).strip()
     return s
 
 
-def _chuan_hoa_du_lieu_tu(danh_sach_tu: list) -> list:
-    if not isinstance(danh_sach_tu, list):
+def _normalize_word_list(word_list: list) -> list:
+    if not isinstance(word_list, list):
         return []
-    for tu in danh_sach_tu:
-        if not isinstance(tu, dict):
+    result = []
+    for idx, entry in enumerate(word_list, start=1):
+        if not isinstance(entry, dict):
             continue
-        tu["word"] = _lam_sach_tu_chuoi(tu.get("word", ""))
-        tu["meaning"] = _lam_sach_nghia_chuoi(tu.get("meaning", ""))
-        if "example" in tu and tu["example"] is not None:
-            tu["example"] = _lam_sach_vi_du_chuoi(tu.get("example", ""))
-        if "example_vi" in tu and tu["example_vi"] is not None:
-            tu["example_vi"] = _lam_sach_nghia_chuoi(tu.get("example_vi", ""))
-    return danh_sach_tu
+        item = dict(entry)
+        if "id" not in item or item["id"] is None:
+            item["id"] = idx
+
+        # Support both English and Vietnamese JSON keys seamlessly
+        raw_word = item.get("word") or item.get("tu") or item.get("en") or item.get("term") or ""
+        raw_meaning = item.get("meaning") or item.get("nghia") or item.get("vi") or ""
+        raw_topic = item.get("topic") or item.get("chu_de") or "General"
+        raw_example = item.get("example") if "example" in item else item.get("vi_du")
+        raw_example_vi = item.get("example_vi") if "example_vi" in item else item.get("dich_vi_du")
+        raw_ipa = item.get("ipa") or item.get("phien_am") or ""
+        raw_level = item.get("level") or item.get("do_kho") or ""
+
+        item["word"] = _clean_word_str(raw_word)
+        item["meaning"] = _clean_meaning_str(raw_meaning)
+        item["topic"] = (raw_topic or "General").strip() or "General"
+        if raw_ipa and not item.get("ipa"):
+            item["ipa"] = str(raw_ipa).strip()
+        if raw_level and not item.get("level"):
+            item["level"] = str(raw_level).strip()
+        if raw_example is not None:
+            item["example"] = _clean_example_str(raw_example)
+        if raw_example_vi is not None:
+            item["example_vi"] = _clean_meaning_str(raw_example_vi)
+        result.append(item)
+    return result
 
 
-def _tai_va_chuan_hoa_du_lieu() -> list:
-    danh_sach_tu = tai_du_lieu(DUONG_DAN_DU_LIEU)
-    return _chuan_hoa_du_lieu_tu(danh_sach_tu)
+def _load_and_normalize_data() -> list:
+    file_exists = os.path.exists(DATA_FILE_PATH)
+    word_list = load_data(DATA_FILE_PATH)
+    if not file_exists and not word_list:
+        sample = [dict(w) for w in DEFAULT_SAMPLE_WORDS]
+        save_data(DATA_FILE_PATH, sample)
+        return _normalize_word_list(sample)
+    return _normalize_word_list(word_list)
 
 
-def _chuan_hoa_trang_thai(trang_thai: dict, danh_sach_tu: list) -> dict:
-    if not isinstance(trang_thai, dict):
-        trang_thai = tai_trang_thai()
+def _normalize_state(state: dict, word_list: list) -> dict:
+    if not isinstance(state, dict):
+        state = load_state()
 
-    ds_chu_de = lay_danh_sach_chu_de(danh_sach_tu)
-    chu_de_hien_tai = trang_thai.get("chu_de_dang_chon", "ALL")
+    topics = get_topic_list(word_list)
+    current_topic = state.get("selected_topic", "ALL")
 
-    if chu_de_hien_tai != "ALL" and chu_de_hien_tai not in ds_chu_de:
-        chu_de_hien_tai = "ALL"
-        trang_thai["chu_de_dang_chon"] = "ALL"
+    if current_topic != "ALL" and current_topic not in topics:
+        state["selected_topic"] = "ALL"
 
-    tu_hien_tai = lay_tu_hien_tai(danh_sach_tu, trang_thai)
-    if tu_hien_tai is not None:
-        trang_thai["tu_hien_tai_id"] = tu_hien_tai.get("id")
+    current_word = get_current_word(word_list, state)
+    if current_word is not None:
+        state["current_word_id"] = current_word.get("id")
     else:
-        trang_thai["tu_hien_tai_id"] = None
+        state["current_word_id"] = None
 
-    return trang_thai
+    return state
 
 
-def _lay_hoac_tao_mp3(text: str, lang: str = "en") -> str | None:
+def _get_or_create_mp3(text: str, lang: str = "en") -> str | None:
     clean_text = (text or "").strip()
     if not clean_text:
         return None
@@ -192,7 +289,7 @@ def _lay_hoac_tao_mp3(text: str, lang: str = "en") -> str | None:
 
     key = hashlib.md5(f"{lang}:{clean_text}".encode("utf-8")).hexdigest()
     filename = f"{key}.mp3"
-    filepath = os.path.join(THU_MUC_CACHE_MP3, filename)
+    filepath = os.path.join(AUDIO_CACHE_DIR, filename)
 
     if os.path.exists(filepath) and os.path.getsize(filepath) > 0:
         return f"/static/audio_cache/{filename}"
@@ -204,7 +301,7 @@ def _lay_hoac_tao_mp3(text: str, lang: str = "en") -> str | None:
             if os.path.exists(filepath) and os.path.getsize(filepath) > 0:
                 return f"/static/audio_cache/{filename}"
         except Exception as err:
-            print("Loi gTTS:", err)
+            print("gTTS error:", err)
 
     try:
         q = urllib.parse.quote(clean_text)
@@ -222,13 +319,13 @@ def _lay_hoac_tao_mp3(text: str, lang: str = "en") -> str | None:
                     f.write(audio_bytes)
                 return f"/static/audio_cache/{filename}"
     except Exception as err:
-        print("Loi tai mp3 fallback:", err)
+        print("MP3 fallback download error:", err)
 
     return None
 
 
-GIAO_DIEN = r"""<!DOCTYPE html>
-<html lang="vi">
+HTML_TEMPLATE = r"""<!DOCTYPE html>
+<html lang="en">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
@@ -237,7 +334,7 @@ GIAO_DIEN = r"""<!DOCTYPE html>
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Vocab Study">
 <link rel="manifest" href="/manifest.json">
-<title>Học Từ Vựng Theo Chủ Đề</title>
+<title>Topic-Based Vocabulary Study</title>
 <style>
   :root {
     --bg-overlay: rgba(247, 241, 232, 0.72);
@@ -503,13 +600,6 @@ GIAO_DIEN = r"""<!DOCTYPE html>
     display: block;
   }
 
-  .meaning-en {
-    font-size: 16px;
-    font-weight: 700;
-    color: var(--brown-dark);
-    margin-bottom: 4px;
-  }
-
   .meaning-vi {
     font-size: 15px;
     color: var(--ink);
@@ -576,16 +666,26 @@ GIAO_DIEN = r"""<!DOCTYPE html>
     cursor: pointer;
   }
 
-  .quiz-option.dung {
+  .quiz-option.correct {
     background: var(--green-bg);
     border-color: var(--green);
     color: var(--green);
   }
 
-  .quiz-option.sai {
+  .quiz-option.wrong {
     background: var(--red-bg);
     border-color: var(--red);
     color: var(--red);
+  }
+
+  .compact-exit-bar {
+    display: none;
+    justify-content: flex-end;
+    margin-bottom: 8px;
+  }
+
+  .compact-mode .compact-exit-bar {
+    display: flex;
   }
 
   .compact-mode .stats-bar,
@@ -620,201 +720,202 @@ GIAO_DIEN = r"""<!DOCTYPE html>
   }
 </style>
 </head>
-<body class="{{ 'compact-mode' if trang_thai.get('che_do_gon') else '' }}">
+<body class="{{ 'compact-mode' if state.get('compact_mode') else '' }}">
 <div class="app-wrap">
+  <div class="compact-exit-bar">
+    <form method="post" action="/toggle-compact" style="margin:0;">
+      <button type="submit" class="btn btn-soft">Exit Compact Mode</button>
+    </form>
+  </div>
+
   <div class="topbar">
     <div>
-      <h1 class="brand-title">Học Từ Vựng</h1>
-      <div class="brand-sub">Người học: <strong>{{ user_id }}</strong> · Chủ đề: <strong>{{ chu_de_dang_chon }}</strong></div>
+      <h1 class="brand-title">Vocabulary Study</h1>
+      <div class="brand-sub">Learner: <strong>{{ user_id }}</strong> · Topic: <strong>{{ selected_topic }}</strong></div>
     </div>
     <div class="top-actions" id="topSecondaryBtns">
-      <button type="button" class="btn btn-soft" onclick="togglePanel('panelAdd')">+ Thêm từ</button>
-      <button type="button" class="btn btn-gold" onclick="batDauTest()">Trắc nghiệm</button>
-      <button type="button" class="btn btn-soft" onclick="togglePanel('panelBg')">Đổi nền</button>
-      <button type="button" class="btn btn-soft" onclick="togglePanel('panelUser')">Đổi người dùng</button>
-      <form method="post" action="/doi-che-do-gon" style="display:inline;margin:0;">
-        <button type="submit" class="btn btn-primary">Gọn 1 từ</button>
+      <button type="button" class="btn btn-soft" onclick="togglePanel('panelAdd')">+ Add Word</button>
+      <button type="button" class="btn btn-gold" onclick="startQuiz()">Quiz</button>
+      <button type="button" class="btn btn-soft" onclick="togglePanel('panelBg')">Background</button>
+      <button type="button" class="btn btn-soft" onclick="togglePanel('panelUser')">Switch User</button>
+      <form method="post" action="/toggle-compact" style="display:inline;margin:0;">
+        <button type="submit" class="btn btn-primary">Compact Mode</button>
       </form>
     </div>
   </div>
 
   <div class="stats-bar">
     <div class="stat-box">
-      <div class="stat-num">{{ thong_ke.tong_so_tu }}</div>
-      <div class="stat-label">Tổng từ</div>
+      <div class="stat-num">{{ stats.total_words }}</div>
+      <div class="stat-label">Total Words</div>
     </div>
     <div class="stat-box">
-      <div class="stat-num">{{ thong_ke.da_thuoc }}</div>
-      <div class="stat-label">Đã nhớ</div>
+      <div class="stat-num">{{ stats.mastered_count }}</div>
+      <div class="stat-label">Mastered</div>
     </div>
     <div class="stat-box">
-      <div class="stat-num">{{ thong_ke.can_on }}</div>
-      <div class="stat-label">Cần ôn</div>
+      <div class="stat-num">{{ stats.due_count }}</div>
+      <div class="stat-label">To Review</div>
     </div>
     <div class="stat-box">
-      <div class="stat-num">{{ thong_ke.chuoi_dung }}</div>
-      <div class="stat-label">Chuỗi nhớ</div>
+      <div class="stat-num">{{ stats.streak }}</div>
+      <div class="stat-label">Streak</div>
     </div>
   </div>
 
   <div class="card">
     <div class="topic-row">
-      <form method="post" action="/chon-chu-de" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:0;">
-        <select name="chu_de" onchange="this.form.submit()">
-          <option value="ALL" {{ 'selected' if chu_de_dang_chon == 'ALL' else '' }}>Tất cả chủ đề ({{ danh_sach_tu|length }})</option>
-          {% for cd in ds_chu_de %}
-          <option value="{{ cd }}" {{ 'selected' if chu_de_dang_chon == cd else '' }}>{{ cd }}</option>
+      <form method="post" action="/select-topic" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:0;">
+        <select name="topic" onchange="this.form.submit()">
+          <option value="ALL" {{ 'selected' if selected_topic == 'ALL' else '' }}>All Topics ({{ word_list|length }})</option>
+          {% for t in topic_list %}
+          <option value="{{ t }}" {{ 'selected' if selected_topic == t else '' }}>{{ t }}</option>
           {% endfor %}
         </select>
       </form>
 
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-        {% if trang_thai.get('che_do_gon') %}
-        <form method="post" action="/doi-che-do-gon" style="margin:0;">
-          <button type="submit" class="btn btn-soft">Thoát gọn 1 từ</button>
-        </form>
-        {% endif %}
-        {% if chu_de_dang_chon != 'ALL' %}
-        <form method="post" action="/dat-lai-chu-de" style="margin:0;" onsubmit="return confirm('Đặt lại tiến độ chủ đề này?');">
-          <input type="hidden" name="chu_de" value="{{ chu_de_dang_chon }}">
-          <button type="submit" class="btn btn-danger">Đặt lại chủ đề</button>
+        {% if selected_topic != 'ALL' %}
+        <form method="post" action="/reset-topic" style="margin:0;" onsubmit="return confirm('Reset progress for this topic?');">
+          <input type="hidden" name="topic" value="{{ selected_topic }}">
+          <button type="submit" class="btn btn-danger">Reset Topic</button>
         </form>
         {% endif %}
       </div>
     </div>
 
-    {% if tu_hien_tai %}
+    {% if current_word and current_word.get('word') %}
     <div class="word-stage">
       <div class="badge-row">
-        <span class="badge">{{ tu_hien_tai.get('topic', 'Chung') }}</span>
-        {% if tu_hien_tai.get('level') %}
-        <span class="badge badge-gold">{{ tu_hien_tai.get('level') }}</span>
+        <span class="badge">{{ current_word.get('topic', 'General') }}</span>
+        {% if current_word.get('level') %}
+        <span class="badge badge-gold">{{ current_word.get('level') }}</span>
         {% endif %}
-        {% if tu_hien_tai.get('mastered') %}
-        <span class="badge badge-green">Đã nhớ</span>
+        {% if current_word.get('mastered') %}
+        <span class="badge badge-green">Mastered</span>
         {% endif %}
       </div>
 
-      <div class="word-main" id="currentWordText">{{ tu_hien_tai.get('word', '') }}</div>
-      {% if tu_hien_tai.get('ipa') %}
-      <div class="ipa-text">{{ tu_hien_tai.get('ipa') }}</div>
+      <div class="word-main" id="currentWordText">{{ current_word.get('word', '') }}</div>
+      {% if current_word.get('ipa') %}
+      <div class="ipa-text">{{ current_word.get('ipa') }}</div>
       {% endif %}
 
       <div class="audio-row">
-        <button type="button" class="btn btn-primary" onclick="phatAm(document.getElementById('currentWordText').innerText, 'en')">🔊 Nghe từ</button>
-        {% if tu_hien_tai.get('example') %}
-        <button type="button" class="btn btn-soft" onclick="phatAm({{ tu_hien_tai.get('example', '')|tojson }}, 'en')">🔉 Nghe ví dụ</button>
+        <button type="button" class="btn btn-primary" onclick="speakText(document.getElementById('currentWordText').innerText, 'en')">🔊 Listen Word</button>
+        {% if current_word.get('example') %}
+        <button type="button" class="btn btn-soft" onclick="speakText({{ current_word.get('example', '')|tojson }}, 'en')">🔉 Listen Example</button>
         {% endif %}
-        <button type="button" class="btn btn-soft" onclick="toggleMeaning()">👁️ Xem nghĩa</button>
+        <button type="button" class="btn btn-soft" onclick="toggleMeaning()">👁️ Show Meaning</button>
       </div>
 
       <div class="meaning-box" id="meaningBox">
-        {% if tu_hien_tai.get('pos') %}
-        <div class="badge" style="margin-bottom:6px;">{{ tu_hien_tai.get('pos') }}</div>
+        {% if current_word.get('pos') %}
+        <div class="badge" style="margin-bottom:6px;">{{ current_word.get('pos') }}</div>
         {% endif %}
-        <div class="meaning-vi">{{ tu_hien_tai.get('meaning', '') }}</div>
-        {% if tu_hien_tai.get('example') %}
+        <div class="meaning-vi">{{ current_word.get('meaning', '') }}</div>
+        {% if current_word.get('example') %}
         <div class="example-box">
-          <div><strong>VD:</strong> {{ tu_hien_tai.get('example') }}</div>
-          {% if tu_hien_tai.get('example_vi') %}
-          <div style="margin-top:4px;">{{ tu_hien_tai.get('example_vi') }}</div>
+          <div><strong>Ex:</strong> {{ current_word.get('example') }}</div>
+          {% if current_word.get('example_vi') %}
+          <div style="margin-top:4px;">{{ current_word.get('example_vi') }}</div>
           {% endif %}
         </div>
         {% endif %}
       </div>
 
       <div class="action-grid">
-        <form method="post" action="/thao-tac" style="margin:0;">
-          <input type="hidden" name="word_id" value="{{ tu_hien_tai.get('id') }}">
-          <input type="hidden" name="chu_de" value="{{ chu_de_dang_chon }}">
-          <input type="hidden" name="ket_qua" value="chua_nho">
-          <button type="submit" class="btn btn-danger btn-big" style="width:100%;">❌ Chưa nhớ</button>
+        <form method="post" action="/review" style="margin:0;">
+          <input type="hidden" name="word_id" value="{{ current_word.get('id') }}">
+          <input type="hidden" name="topic" value="{{ selected_topic }}">
+          <input type="hidden" name="result" value="forgot">
+          <button type="submit" class="btn btn-danger btn-big" style="width:100%;">❌ Forgot</button>
         </form>
 
-        <form method="post" action="/thao-tac" style="margin:0;">
-          <input type="hidden" name="word_id" value="{{ tu_hien_tai.get('id') }}">
-          <input type="hidden" name="chu_de" value="{{ chu_de_dang_chon }}">
-          <input type="hidden" name="ket_qua" value="da_nho">
-          <button type="submit" class="btn btn-primary btn-big" style="width:100%;" {% if tu_hien_tai.get('mastered') %}style="background:#2E6F40;border-color:#2E6F40;"{% endif %}>✅ Đã nhớ</button>
+        <form method="post" action="/review" style="margin:0;">
+          <input type="hidden" name="word_id" value="{{ current_word.get('id') }}">
+          <input type="hidden" name="topic" value="{{ selected_topic }}">
+          <input type="hidden" name="result" value="remembered">
+          <button type="submit" class="btn btn-primary btn-big" style="width:100%;{% if current_word.get('mastered') %}background:#2E6F40;border-color:#2E6F40;{% endif %}">✅ Remembered</button>
         </form>
       </div>
     </div>
     {% else %}
     <div class="word-stage">
-      <div style="font-size:16px;font-weight:700;margin-bottom:8px;">Chưa có từ vựng nào trong chủ đề này.</div>
-      <button type="button" class="btn btn-primary" onclick="togglePanel('panelAdd')">+ Thêm từ mới ngay</button>
+      <div style="font-size:16px;font-weight:700;margin-bottom:8px;">No vocabulary words in this topic yet.</div>
+      <button type="button" class="btn btn-primary" onclick="togglePanel('panelAdd')">+ Add a New Word</button>
     </div>
     {% endif %}
 
-    <!-- Panel Thêm từ -->
+    <!-- Add Word Panel -->
     <div class="panel" id="panelAdd">
-      <h3 style="margin:0 0 10px;font-size:16px;">Thêm từ vựng mới</h3>
-      <form method="post" action="/them-tu">
+      <h3 style="margin:0 0 10px;font-size:16px;">Add New Vocabulary Word</h3>
+      <form method="post" action="/add-word">
         <div class="form-group">
-          <label class="form-label">Từ / cụm từ tiếng Anh</label>
-          <input type="text" name="word" required placeholder="Ví dụ: boarding pass">
+          <label class="form-label">English word / phrase</label>
+          <input type="text" name="word" required placeholder="e.g., boarding pass">
         </div>
         <div class="form-group">
-          <label class="form-label">Nghĩa tiếng Việt</label>
-          <input type="text" name="meaning" required placeholder="Ví dụ: thẻ lên máy bay">
+          <label class="form-label">Meaning / translation</label>
+          <input type="text" name="meaning" required placeholder="e.g., thẻ lên máy bay">
         </div>
         <div class="form-group">
-          <label class="form-label">Chủ đề</label>
-          <input type="text" name="topic" value="{{ '' if chu_de_dang_chon == 'ALL' else chu_de_dang_chon }}" placeholder="Ví dụ: Travel, Daily...">
+          <label class="form-label">Topic</label>
+          <input type="text" name="topic" value="{{ '' if selected_topic == 'ALL' else selected_topic }}" placeholder="e.g., Travel, Daily...">
         </div>
         <div class="form-group">
-          <label class="form-label">Câu ví dụ (tuỳ chọn)</label>
-          <input type="text" name="example" placeholder="Ví dụ: Please show your boarding pass at the gate.">
+          <label class="form-label">Example sentence (optional)</label>
+          <input type="text" name="example" placeholder="e.g., Please show your boarding pass at the gate.">
         </div>
         <div class="form-group">
-          <label class="form-label">Dịch ví dụ (tuỳ chọn)</label>
-          <input type="text" name="example_vi" placeholder="Ví dụ: Vui lòng xuất trình thẻ lên máy bay tại cổng.">
+          <label class="form-label">Example translation (optional)</label>
+          <input type="text" name="example_vi" placeholder="e.g., Vui lòng xuất trình thẻ lên máy bay tại cổng.">
         </div>
         <div style="display:flex;gap:8px;justify-content:flex-end;">
-          <button type="button" class="btn btn-soft" onclick="togglePanel('panelAdd')">Đóng</button>
-          <button type="submit" class="btn btn-primary">Lưu từ</button>
+          <button type="button" class="btn btn-soft" onclick="togglePanel('panelAdd')">Close</button>
+          <button type="submit" class="btn btn-primary">Save Word</button>
         </div>
       </form>
     </div>
 
-    <!-- Panel Đổi ảnh nền -->
+    <!-- Background Panel -->
     <div class="panel" id="panelBg">
-      <h3 style="margin:0 0 10px;font-size:16px;">Đổi ảnh nền</h3>
-      <form method="post" action="/doi-anh-nen" enctype="multipart/form-data" style="margin-bottom:10px;">
+      <h3 style="margin:0 0 10px;font-size:16px;">Change Background</h3>
+      <form method="post" action="/change-bg" enctype="multipart/form-data" style="margin-bottom:10px;">
         <div class="form-group">
-          <label class="form-label">Chọn ảnh (PNG, JPG, JPEG, WEBP)</label>
+          <label class="form-label">Choose image (PNG, JPG, JPEG, WEBP)</label>
           <input type="file" name="bg_file" accept=".png,.jpg,.jpeg,.webp,image/*" required>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          <button type="submit" class="btn btn-primary">Tải ảnh nền lên</button>
-          <button type="button" class="btn btn-soft" onclick="togglePanel('panelBg')">Đóng</button>
+          <button type="submit" class="btn btn-primary">Upload Background</button>
+          <button type="button" class="btn btn-soft" onclick="togglePanel('panelBg')">Close</button>
         </div>
       </form>
-      <form method="post" action="/reset-anh-nen" style="margin:0;">
-        <button type="submit" class="btn btn-soft">Về ảnh nền mặc định</button>
+      <form method="post" action="/reset-bg" style="margin:0;">
+        <button type="submit" class="btn btn-soft">Reset to Default Background</button>
       </form>
     </div>
 
-    <!-- Panel Đổi người dùng -->
+    <!-- Switch User Panel -->
     <div class="panel" id="panelUser">
-      <h3 style="margin:0 0 10px;font-size:16px;">Chuyển hồ sơ người học</h3>
-      <form method="post" action="/doi-nguoi-dung">
+      <h3 style="margin:0 0 10px;font-size:16px;">Switch Learner Profile</h3>
+      <form method="post" action="/switch-user">
         <div class="form-group">
-          <label class="form-label">Tên / mã người dùng</label>
-          <input type="text" name="user_id" value="{{ user_id }}" required placeholder="Ví dụ: cebio">
+          <label class="form-label">Username / profile ID</label>
+          <input type="text" name="user_id" value="{{ user_id }}" required placeholder="e.g., cebio">
         </div>
         <div style="display:flex;gap:8px;">
-          <button type="submit" class="btn btn-primary">Chuyển người dùng</button>
-          <button type="button" class="btn btn-soft" onclick="togglePanel('panelUser')">Đóng</button>
+          <button type="submit" class="btn btn-primary">Switch User</button>
+          <button type="button" class="btn btn-soft" onclick="togglePanel('panelUser')">Close</button>
         </div>
       </form>
     </div>
 
-    <!-- Panel Trắc nghiệm -->
+    <!-- Quiz Panel -->
     <div class="panel" id="panelQuiz">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
-        <h3 style="margin:0;font-size:16px;">Trắc nghiệm nhanh</h3>
-        <button type="button" class="btn btn-soft" onclick="togglePanel('panelQuiz')">Đóng</button>
+        <h3 style="margin:0;font-size:16px;">Quick Quiz</h3>
+        <button type="button" class="btn btn-soft" onclick="togglePanel('panelQuiz')">Close</button>
       </div>
       <div id="quizContent"></div>
     </div>
@@ -824,8 +925,8 @@ GIAO_DIEN = r"""<!DOCTYPE html>
 <audio id="audioPlayer" preload="none"></audio>
 
 <script>
-  const DANH_SACH_TU = {{ danh_sach_tu_loc|tojson }};
-  const NGAN_HANG_DAP_AN = {{ ngan_hang_dap_an|tojson }};
+  const FILTERED_WORDS = {{ filtered_words|tojson }};
+  const ANSWER_BANK = {{ answer_bank|tojson }};
   let currentAudio = null;
 
   function togglePanel(id) {
@@ -844,7 +945,7 @@ GIAO_DIEN = r"""<!DOCTYPE html>
     if (box) box.classList.toggle("show");
   }
 
-  async function phatAm(text, lang = "en") {
+  async function speakText(text, lang = "en") {
     const clean = (text || "").trim();
     if (!clean) return;
 
@@ -870,7 +971,7 @@ GIAO_DIEN = r"""<!DOCTYPE html>
         }
       }
     } catch (e) {
-      // Fallback sang speechSynthesis
+      // Fallback to browser speechSynthesis
     }
 
     if ("speechSynthesis" in window) {
@@ -881,7 +982,7 @@ GIAO_DIEN = r"""<!DOCTYPE html>
     }
   }
 
-  function batDauTest() {
+  function startQuiz() {
     const panel = document.getElementById("panelQuiz");
     const container = document.getElementById("quizContent");
     if (!panel || !container) return;
@@ -891,60 +992,57 @@ GIAO_DIEN = r"""<!DOCTYPE html>
     });
     panel.classList.add("show");
 
-    const pool = DANH_SACH_TU.filter(t => t.word && t.meaning);
+    const pool = FILTERED_WORDS.filter(w => w.word && w.meaning);
     if (!pool.length) {
-      container.innerHTML = "<div style='font-size:14px;color:var(--muted);'>Chưa có đủ từ vựng để tạo câu hỏi trắc nghiệm.</div>";
+      container.innerHTML = "<div style='font-size:14px;color:var(--muted);'>Not enough vocabulary words to generate a quiz question.</div>";
       return;
     }
 
     const item = pool[Math.floor(Math.random() * pool.length)];
-    const dapAnDung = item.meaning;
+    const correctAnswer = item.meaning;
 
-    const nhiễuPool = NGAN_HANG_DAP_AN.filter(m => m && m !== dapAnDung);
-    const shuffledDistractors = [...nhiễuPool].sort(() => Math.random() - 0.5).slice(0, 3);
-    const luaChon = [dapAnDung, ...shuffledDistractors].sort(() => Math.random() - 0.5);
+    const distractorPool = ANSWER_BANK.filter(m => m && m !== correctAnswer);
+    const shuffledDistractors = [...distractorPool].sort(() => Math.random() - 0.5).slice(0, 3);
+    const choices = [correctAnswer, ...shuffledDistractors].sort(() => Math.random() - 0.5);
 
     let html = `
-      <div style="margin-bottom:10px;font-size:14px;color:var(--muted);">Chọn nghĩa đúng cho từ:</div>
+      <div style="margin-bottom:10px;font-size:14px;color:var(--muted);">Choose the correct meaning for:</div>
       <div style="font-size:22px;font-weight:800;color:var(--brown-dark);margin-bottom:12px;">
         ${escapeHtml(item.word)}
-        <button type="button" class="btn btn-soft" style="margin-left:8px;padding:5px 10px;" onclick="phatAm(${JSON.stringify(item.word)}, 'en')">🔊</button>
+        <button type="button" class="btn btn-soft" style="margin-left:8px;padding:5px 10px;" onclick="speakText(${JSON.stringify(item.word)}, 'en')">🔊</button>
       </div>
     `;
 
-    luaChon.forEach((opt, idx) => {
-      html += `<button type="button" class="quiz-option" data-idx="${idx}" onclick="chonDapAn(this, ${idx === luaChon.indexOf(dapAnDung)}, ${JSON.stringify(dapAnDung)})">${escapeHtml(opt)}</button>`;
+    choices.forEach((opt, idx) => {
+      html += `<button type="button" class="quiz-option" data-idx="${idx}" data-answer="${escapeAttr(opt)}" onclick="selectAnswer(this, ${idx === choices.indexOf(correctAnswer)}, ${JSON.stringify(correctAnswer)})">${escapeHtml(opt)}</button>`;
     });
 
     html += `<div id="quizFeedback" style="margin-top:8px;font-size:13px;font-weight:700;"></div>`;
-    html += `<div style="margin-top:10px;"><button type="button" class="btn btn-gold" onclick="batDauTest()">Câu tiếp theo</button></div>`;
+    html += `<div style="margin-top:10px;"><button type="button" class="btn btn-gold" onclick="startQuiz()">Next Question</button></div>`;
     container.innerHTML = html;
   }
 
-  function chonDapAn(btn, laDung, dapAnDung) {
+  function selectAnswer(btn, isCorrect, correctAnswer) {
     const allBtns = document.querySelectorAll("#quizContent .quiz-option");
     allBtns.forEach(b => {
       b.disabled = true;
-      if (b.dataset.dapAn === dapAnDung) {
-        b.classList.add("dung");
+      if (b.dataset.answer === correctAnswer) {
+        b.classList.add("correct");
       }
     });
 
     const fb = document.getElementById("quizFeedback");
-    if (laDung) {
-      btn.classList.add("dung");
+    if (isCorrect) {
+      btn.classList.add("correct");
       if (fb) {
         fb.style.color = "var(--green)";
-        fb.innerText = "Chính xác!";
+        fb.innerText = "Correct!";
       }
     } else {
-      btn.classList.add("sai");
-      allBtns.forEach(b => {
-        if (b.innerText === dapAnDung) b.classList.add("dung");
-      });
+      btn.classList.add("wrong");
       if (fb) {
         fb.style.color = "var(--red)";
-        fb.innerText = "Chưa đúng. Đáp án đúng là: " + dapAnDung;
+        fb.innerText = "Incorrect. The correct answer is: " + correctAnswer;
       }
     }
   }
@@ -956,6 +1054,10 @@ GIAO_DIEN = r"""<!DOCTYPE html>
       .replace(/>/g, "&gt;")
       .replace(/"/g, "&quot;");
   }
+
+  function escapeAttr(str) {
+    return escapeHtml(str).replace(/'/g, "&#39;");
+  }
 </script>
 </body>
 </html>
@@ -963,48 +1065,48 @@ GIAO_DIEN = r"""<!DOCTYPE html>
 
 
 @app.route("/")
-def trang_chu():
+def home():
     user_id = request.cookies.get("vocab_user_id", "default")
-    danh_sach_tu = _tai_va_chuan_hoa_du_lieu()
-    trang_thai = _doc_trang_thai_nguoi_dung(user_id)
-    trang_thai = _chuan_hoa_trang_thai(trang_thai, danh_sach_tu)
-    _ghi_trang_thai_nguoi_dung(user_id, trang_thai)
+    word_list = _load_and_normalize_data()
+    state = _read_user_state(user_id)
+    state = _normalize_state(state, word_list)
+    _write_user_state(user_id, state)
 
-    chu_de_dang_chon = trang_thai.get("chu_de_dang_chon", "ALL")
-    ds_chu_de = lay_danh_sach_chu_de(danh_sach_tu)
-    danh_sach_tu_loc = lay_tu_trong_chu_de(danh_sach_tu, chu_de_dang_chon)
-    tu_hien_tai = lay_tu_hien_tai(danh_sach_tu, trang_thai)
+    selected_topic = state.get("selected_topic", "ALL")
+    topic_list = get_topic_list(word_list)
+    filtered_words = get_words_in_topic(word_list, selected_topic)
+    current_word = get_current_word(word_list, state)
 
-    thong_ke = lay_thong_ke(danh_sach_tu, chu_de_dang_chon)
-    kha_nang = lay_tinh_kha_nang(danh_sach_tu, chu_de_dang_chon)
-    chu_ky = tinh_chu_ky_on_tap(danh_sach_tu, chu_de_dang_chon)
-    da_hoc_het_chu_de = kiem_tra_hoan_thanh_chu_de(danh_sach_tu, chu_de_dang_chon)
-    bang_xep_hang = lay_bang_xep_hang(danh_sach_tu)
+    stats = get_stats(word_list, selected_topic)
+    memory_metrics = get_memory_metrics(word_list, selected_topic)
+    review_schedule = compute_review_schedule(word_list, selected_topic)
+    topic_completed = is_topic_completed(word_list, selected_topic)
+    leaderboard = get_leaderboard(word_list)
 
-    ngan_hang_dap_an = []
-    for t in danh_sach_tu:
-        m = (t.get("meaning") or "").strip()
-        if m and m not in ngan_hang_dap_an:
-            ngan_hang_dap_an.append(m)
+    answer_bank = []
+    for w in word_list:
+        m = (w.get("meaning") or "").strip()
+        if m and m not in answer_bank:
+            answer_bank.append(m)
 
-    bg_image = trang_thai.get("anh_nen") or ANH_NEN_MAC_DINH
+    bg_image = state.get("bg_image") or DEFAULT_BG_IMAGE
 
     resp = make_response(
         render_template_string(
-            GIAO_DIEN,
+            HTML_TEMPLATE,
             user_id=user_id,
-            danh_sach_tu=danh_sach_tu,
-            danh_sach_tu_loc=danh_sach_tu_loc,
-            ds_chu_de=ds_chu_de,
-            chu_de_dang_chon=chu_de_dang_chon,
-            tu_hien_tai=tu_hien_tai,
-            trang_thai=trang_thai,
-            thong_ke=thong_ke,
-            kha_nang=kha_nang,
-            chu_ky=chu_ky,
-            da_hoc_het_chu_de=da_hoc_het_chu_de,
-            bang_xep_hang=bang_xep_hang,
-            ngan_hang_dap_an=ngan_hang_dap_an,
+            word_list=word_list,
+            filtered_words=filtered_words,
+            topic_list=topic_list,
+            selected_topic=selected_topic,
+            current_word=current_word,
+            state=state,
+            stats=stats,
+            memory_metrics=memory_metrics,
+            review_schedule=review_schedule,
+            topic_completed=topic_completed,
+            leaderboard=leaderboard,
+            answer_bank=answer_bank,
             bg_image=bg_image,
         )
     )
@@ -1013,157 +1115,166 @@ def trang_chu():
     return resp
 
 
-@app.route("/chon-chu-de", methods=["POST"])
-def chon_chu_de():
+@app.route("/exit-compact", methods=["GET", "POST"])
+def exit_compact():
     user_id = request.cookies.get("vocab_user_id", "default")
-    danh_sach_tu = _tai_va_chuan_hoa_du_lieu()
-    trang_thai = _doc_trang_thai_nguoi_dung(user_id)
-
-    chu_de = (request.form.get("chu_de") or "ALL").strip()
-    ds_chu_de = lay_danh_sach_chu_de(danh_sach_tu)
-    if chu_de != "ALL" and chu_de not in ds_chu_de:
-        chu_de = "ALL"
-
-    trang_thai["chu_de_dang_chon"] = chu_de
-    tu_moi_loc = lay_tu_trong_chu_de(danh_sach_tu, chu_de)
-    trang_thai["tu_hien_tai_id"] = tu_moi_loc[0]["id"] if tu_moi_loc else None
-
-    _ghi_trang_thai_nguoi_dung(user_id, trang_thai)
+    state = _read_user_state(user_id)
+    state["compact_mode"] = False
+    _write_user_state(user_id, state)
     return redirect("/")
 
 
-@app.route("/thao-tac", methods=["POST"])
-def thao_tac():
+@app.route("/select-topic", methods=["POST"])
+def select_topic():
     user_id = request.cookies.get("vocab_user_id", "default")
-    danh_sach_tu = _tai_va_chuan_hoa_du_lieu()
-    trang_thai = _doc_trang_thai_nguoi_dung(user_id)
+    word_list = _load_and_normalize_data()
+    state = _read_user_state(user_id)
 
-    ket_qua = (request.form.get("ket_qua") or "").strip()
-    chu_de_dang_chon = (request.form.get("chu_de") or trang_thai.get("chu_de_dang_chon") or "ALL").strip()
+    topic = (request.form.get("topic") or "ALL").strip()
+    topic_list = get_topic_list(word_list)
+    if topic != "ALL" and topic not in topic_list:
+        topic = "ALL"
+
+    state["selected_topic"] = topic
+    filtered = get_words_in_topic(word_list, topic)
+    state["current_word_id"] = filtered[0]["id"] if filtered else None
+
+    _write_user_state(user_id, state)
+    return redirect("/")
+
+
+@app.route("/review", methods=["POST"])
+def review():
+    user_id = request.cookies.get("vocab_user_id", "default")
+    word_list = _load_and_normalize_data()
+    state = _read_user_state(user_id)
+
+    result = (request.form.get("result") or "").strip()
+    selected_topic = (request.form.get("topic") or state.get("selected_topic") or "ALL").strip()
     try:
         word_id = int(request.form.get("word_id"))
     except (TypeError, ValueError):
-        word_id = trang_thai.get("tu_hien_tai_id")
+        word_id = state.get("current_word_id")
 
-    da_nho = ket_qua == "da_nho"
+    remembered = result == "remembered"
     if word_id is not None:
-        trang_thai["tu_hien_tai_id"] = word_id
-    trang_thai["chu_de_dang_chon"] = chu_de_dang_chon
+        state["current_word_id"] = word_id
+    state["selected_topic"] = selected_topic
 
-    cap_nhat_sau_thao_tac(danh_sach_tu, trang_thai, da_nho)
+    update_after_review(word_list, state, remembered)
 
-    if not da_nho and word_id is not None and lay_tu_theo_id(danh_sach_tu, word_id) is not None:
-        trang_thai["tu_hien_tai_id"] = word_id
+    if not remembered and word_id is not None and get_word_by_id(word_list, word_id) is not None:
+        state["current_word_id"] = word_id
 
-    trang_thai["chu_de_dang_chon"] = chu_de_dang_chon
-    luu_du_lieu(DUONG_DAN_DU_LIEU, danh_sach_tu)
-    _ghi_trang_thai_nguoi_dung(user_id, trang_thai)
+    state["selected_topic"] = selected_topic
+    save_data(DATA_FILE_PATH, word_list)
+    _write_user_state(user_id, state)
     return redirect("/")
 
 
-@app.route("/them-tu", methods=["POST"])
-def them_tu():
+@app.route("/add-word", methods=["POST"])
+def add_word():
     user_id = request.cookies.get("vocab_user_id", "default")
-    danh_sach_tu = _tai_va_chuan_hoa_du_lieu()
-    trang_thai = _doc_trang_thai_nguoi_dung(user_id)
+    word_list = _load_and_normalize_data()
+    state = _read_user_state(user_id)
 
-    word = _lam_sach_tu_chuoi(request.form.get("word", ""))
-    meaning = _lam_sach_nghia_chuoi(request.form.get("meaning", ""))
+    word = _clean_word_str(request.form.get("word", ""))
+    meaning = _clean_meaning_str(request.form.get("meaning", ""))
     topic = (request.form.get("topic") or "").strip() or "General"
-    example = _lam_sach_vi_du_chuoi(request.form.get("example", ""))
-    example_vi = _lam_sach_nghia_chuoi(request.form.get("example_vi", ""))
+    example = _clean_example_str(request.form.get("example", ""))
+    example_vi = _clean_meaning_str(request.form.get("example_vi", ""))
 
     if word and meaning:
-        tu_moi = tao_tu_moi(
-            danh_sach_tu,
+        new_word = create_new_word(
+            word_list,
             word=word,
             meaning=meaning,
             topic=topic,
             example=example,
             example_vi=example_vi,
         )
-        if isinstance(tu_moi, dict) and "id" in tu_moi:
-            danh_sach_tu = _chuan_hoa_du_lieu_tu(danh_sach_tu)
-            luu_du_lieu(DUONG_DAN_DU_LIEU, danh_sach_tu)
-            if not trang_thai.get("che_do_gon"):
-                trang_thai["chu_de_dang_chon"] = topic
-                trang_thai["tu_hien_tai_id"] = tu_moi["id"]
-            _ghi_trang_thai_nguoi_dung(user_id, trang_thai)
+        if isinstance(new_word, dict) and "id" in new_word:
+            word_list = _normalize_word_list(word_list)
+            save_data(DATA_FILE_PATH, word_list)
+            if not state.get("compact_mode"):
+                state["selected_topic"] = topic
+                state["current_word_id"] = new_word["id"]
+            _write_user_state(user_id, state)
 
     return redirect("/")
 
 
-@app.route("/dat-lai-chu-de", methods=["POST"])
-def route_dat_lai_chu_de():
+@app.route("/reset-topic", methods=["POST"])
+def route_reset_topic():
     user_id = request.cookies.get("vocab_user_id", "default")
-    danh_sach_tu = _tai_va_chuan_hoa_du_lieu()
-    trang_thai = _doc_trang_thai_nguoi_dung(user_id)
-    chu_de = (request.form.get("chu_de") or trang_thai.get("chu_de_dang_chon") or "ALL").strip()
+    word_list = _load_and_normalize_data()
+    state = _read_user_state(user_id)
+    topic = (request.form.get("topic") or state.get("selected_topic") or "ALL").strip()
 
-    dat_lai_chu_de(danh_sach_tu, trang_thai, chu_de)
-    luu_du_lieu(DUONG_DAN_DU_LIEU, danh_sach_tu)
-    _ghi_trang_thai_nguoi_dung(user_id, trang_thai)
+    reset_topic(word_list, state, topic)
+    save_data(DATA_FILE_PATH, word_list)
+    _write_user_state(user_id, state)
     return redirect("/")
 
 
-@app.route("/doi-che-do-gon", methods=["POST"])
-def doi_che_do_gon():
+@app.route("/toggle-compact", methods=["POST"])
+def toggle_compact():
     user_id = request.cookies.get("vocab_user_id", "default")
-    trang_thai = _doc_trang_thai_nguoi_dung(user_id)
-    trang_thai["che_do_gon"] = not bool(trang_thai.get("che_do_gon"))
-    _ghi_trang_thai_nguoi_dung(user_id, trang_thai)
+    state = _read_user_state(user_id)
+    state["compact_mode"] = not bool(state.get("compact_mode"))
+    _write_user_state(user_id, state)
     return redirect("/")
 
 
-@app.route("/doi-anh-nen", methods=["POST"])
-def doi_anh_nen():
+@app.route("/change-bg", methods=["POST"])
+def change_bg():
     user_id = request.cookies.get("vocab_user_id", "default")
-    trang_thai = _doc_trang_thai_nguoi_dung(user_id)
+    state = _read_user_state(user_id)
 
-    file_anh = request.files.get("bg_file")
-    if _kiem_tra_file_anh_hop_le(file_anh):
-        ten_goc = secure_filename(file_anh.filename)
-        ext = ten_goc.rsplit(".", 1)[1].lower()
-        ma_user = "".join(c for c in user_id if c.isalnum()) or "default"
-        ma_hash = hashlib.md5(f"{ma_user}_{os.urandom(8).hex()}".encode("utf-8")).hexdigest()[:10]
-        ten_luu = f"bg_{ma_user}_{ma_hash}.{ext}"
-        duong_dan_luu = os.path.join(THU_MUC_UPLOAD, ten_luu)
+    bg_file = request.files.get("bg_file")
+    if _is_valid_image_file(bg_file):
+        original_name = secure_filename(bg_file.filename)
+        ext = original_name.rsplit(".", 1)[1].lower()
+        clean_user = "".join(c for c in user_id if c.isalnum()) or "default"
+        hash_code = hashlib.md5(f"{clean_user}_{os.urandom(8).hex()}".encode("utf-8")).hexdigest()[:10]
+        saved_name = f"bg_{clean_user}_{hash_code}.{ext}"
+        save_path = os.path.join(UPLOAD_DIR, saved_name)
         try:
-            file_anh.save(duong_dan_luu)
-            _xoa_file_anh_cu(trang_thai.get("anh_nen", ""))
-            trang_thai["anh_nen"] = f"/static/uploads/{ten_luu}"
-            _ghi_trang_thai_nguoi_dung(user_id, trang_thai)
+            bg_file.save(save_path)
+            _delete_old_bg_file(state.get("bg_image", ""))
+            state["bg_image"] = f"/static/uploads/{saved_name}"
+            _write_user_state(user_id, state)
         except Exception as err:
-            print("Loi luu anh nen:", err)
+            print("Error saving background image:", err)
 
     return redirect("/")
 
 
-@app.route("/reset-anh-nen", methods=["POST"])
-def reset_anh_nen():
+@app.route("/reset-bg", methods=["POST"])
+def reset_bg():
     user_id = request.cookies.get("vocab_user_id", "default")
-    trang_thai = _doc_trang_thai_nguoi_dung(user_id)
-    _xoa_file_anh_cu(trang_thai.get("anh_nen", ""))
-    trang_thai["anh_nen"] = ANH_NEN_MAC_DINH
-    _ghi_trang_thai_nguoi_dung(user_id, trang_thai)
+    state = _read_user_state(user_id)
+    _delete_old_bg_file(state.get("bg_image", ""))
+    state["bg_image"] = DEFAULT_BG_IMAGE
+    _write_user_state(user_id, state)
     return redirect("/")
 
 
-@app.route("/doi-nguoi-dung", methods=["POST"])
-def doi_nguoi_dung():
-    nhap_user = (request.form.get("user_id") or "").strip()
-    ma_sach = "".join(c for c in nhap_user if c.isalnum() or c in ("_", "-")).strip("_-")
-    if not ma_sach:
-        ma_sach = "default"
-    ma_sach = ma_sach[:32]
+@app.route("/switch-user", methods=["POST"])
+def switch_user():
+    input_user = (request.form.get("user_id") or "").strip()
+    clean_user = "".join(c for c in input_user if c.isalnum() or c in ("_", "-")).strip("_-")
+    if not clean_user:
+        clean_user = "default"
+    clean_user = clean_user[:32]
 
-    danh_sach_tu = _tai_va_chuan_hoa_du_lieu()
-    trang_thai = _doc_trang_thai_nguoi_dung(ma_sach)
-    trang_thai = _chuan_hoa_trang_thai(trang_thai, danh_sach_tu)
-    _ghi_trang_thai_nguoi_dung(ma_sach, trang_thai)
+    word_list = _load_and_normalize_data()
+    state = _read_user_state(clean_user)
+    state = _normalize_state(state, word_list)
+    _write_user_state(clean_user, state)
 
     resp = make_response(redirect("/"))
-    resp.set_cookie("vocab_user_id", ma_sach, max_age=60 * 60 * 24 * 365, samesite="Lax")
+    resp.set_cookie("vocab_user_id", clean_user, max_age=60 * 60 * 24 * 365, samesite="Lax")
     return resp
 
 
@@ -1173,17 +1284,17 @@ def api_tts():
     text = (data.get("text") or "").strip()
     lang = (data.get("lang") or "en").strip().lower()
     if not text:
-        return jsonify({"ok": False, "error": "Thiếu nội dung phát âm"}), 400
-    url = _lay_hoac_tao_mp3(text, lang=lang)
+        return jsonify({"ok": False, "error": "Missing text to synthesize"}), 400
+    url = _get_or_create_mp3(text, lang=lang)
     if not url:
-        return jsonify({"ok": False, "error": "Không tạo được âm thanh"}), 500
+        return jsonify({"ok": False, "error": "Failed to generate audio"}), 500
     return jsonify({"ok": True, "url": url})
 
 
 @app.route("/manifest.json")
 def manifest():
     data = {
-        "name": "Học Từ Vựng Theo Chủ Đề",
+        "name": "Topic-Based Vocabulary Study",
         "short_name": "Vocab Study",
         "start_url": "/",
         "display": "standalone",
