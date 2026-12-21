@@ -1,1216 +1,1209 @@
-import hashlib
-import json
 import os
 import re
+import json
+import hashlib
 import urllib.parse
 import urllib.request
-from uuid import uuid4
-from flask import (
-    Flask,
-    Response,
-    jsonify,
-    make_response,
-    redirect,
-    render_template_string,
-    request,
-    url_for,
-)
+from flask import Flask, request, redirect, render_template_string, make_response, jsonify
+from werkzeug.utils import secure_filename
+
+try:
+    from gtts import gTTS
+except Exception:
+    gTTS = None
+
+try:
+    from PIL import Image
+except Exception:
+    Image = None
+
 from model import (
-    cap_nhat_sau_thao_tac,
-    chuan_hoa_trang_thai,
-    doc_json,
-    ghi_json,
+    tai_du_lieu,
+    luu_du_lieu,
+    tai_trang_thai,
+    luu_trang_thai,
+    tao_tu_moi,
     lay_tu_hien_tai,
-    thoi_diem_hien_tai,
-    tinh_kha_nang_nho,
+    lay_tu_theo_id,
+    cap_nhat_sau_thao_tac,
+    lay_thong_ke,
+    lay_danh_sach_chu_de,
+    lay_tu_trong_chu_de,
+    lay_tinh_kha_nang,
+    tinh_chu_ky_on_tap,
+    lay_bang_xep_hang,
+    kiem_tra_hoan_thanh_chu_de,
+    dat_lai_chu_de,
 )
 
 app = Flask(__name__)
 
-THU_MUC_DU_LIEU = os.environ.get("DATA_DIR", ".")
-os.makedirs(THU_MUC_DU_LIEU, exist_ok=True)
+DATA_DIR = os.environ.get("DATA_DIR", ".")
+os.makedirs(DATA_DIR, exist_ok=True)
 
-THU_MUC_NGUOI_DUNG = os.path.join(THU_MUC_DU_LIEU, "users")
-os.makedirs(THU_MUC_NGUOI_DUNG, exist_ok=True)
+DUONG_DAN_DU_LIEU = os.path.join(DATA_DIR, "words_travel.json")
+THU_MUC_UPLOAD = os.path.join("static", "uploads")
+THU_MUC_CACHE_MP3 = os.path.join("static", "audio_cache")
+os.makedirs(THU_MUC_UPLOAD, exist_ok=True)
+os.makedirs(THU_MUC_CACHE_MP3, exist_ok=True)
 
-TEP_TU_VUNG = os.path.join(THU_MUC_DU_LIEU, "words_travel.json")
-THU_MUC_ANH = os.path.join("static", "uploads")
-os.makedirs(THU_MUC_ANH, exist_ok=True)
-
-THU_MUC_AM_THANH = os.path.join("static", "audio_cache")
-os.makedirs(THU_MUC_AM_THANH, exist_ok=True)
-
-TEN_COOKIE_USER = "vocab_user_id"
+ANH_NEN_MAC_DINH = "/static/bg_default.jpg"
+DINH_DANG_ANH_CHO_PHEP = {"png", "jpg", "jpeg", "webp"}
 
 
-GIAO_DIEN = """
-<!DOCTYPE html>
+def _lay_duong_dan_trang_thai(user_id: str) -> str:
+    ma_sach = "".join(c for c in (user_id or "") if c.isalnum())
+    if not ma_sach:
+        ma_sach = "default"
+    return os.path.join(DATA_DIR, f"state_{ma_sach}.json")
+
+
+def _doc_trang_thai_nguoi_dung(user_id: str) -> dict:
+    duong_dan = _lay_duong_dan_trang_thai(user_id)
+    if os.path.exists(duong_dan):
+        try:
+            with open(duong_dan, "r", encoding="utf-8") as f:
+                data = json.load(f)
+                if isinstance(data, dict):
+                    return data
+        except Exception as err:
+            print("Loi doc state nguoi dung:", err)
+    return tai_trang_thai()
+
+
+def _ghi_trang_thai_nguoi_dung(user_id: str, trang_thai: dict) -> None:
+    duong_dan = _lay_duong_dan_trang_thai(user_id)
+    try:
+        with open(duong_dan, "w", encoding="utf-8") as f:
+            json.dump(trang_thai, f, ensure_ascii=False, indent=2)
+    except Exception as err:
+        print("Loi ghi state nguoi dung:", err)
+
+
+def _xoa_file_anh_cu(anh_nen_hien_tai: str) -> None:
+    if not anh_nen_hien_tai or anh_nen_hien_tai == ANH_NEN_MAC_DINH:
+        return
+    prefix = "/static/uploads/"
+    if anh_nen_hien_tai.startswith(prefix):
+        ten_file = secure_filename(anh_nen_hien_tai[len(prefix):])
+        if ten_file:
+            duong_dan = os.path.join(THU_MUC_UPLOAD, ten_file)
+            if os.path.isfile(duong_dan):
+                try:
+                    os.remove(duong_dan)
+                except Exception as err:
+                    print("Loi xoa anh nen cu:", err)
+
+
+def _kiem_tra_file_anh_hop_le(file_storage) -> bool:
+    if not file_storage or not file_storage.filename:
+        return False
+    ten_file = secure_filename(file_storage.filename)
+    if "." not in ten_file:
+        return False
+    ext = ten_file.rsplit(".", 1)[1].lower()
+    if ext not in DINH_DANG_ANH_CHO_PHEP:
+        return False
+
+    if Image is not None:
+        try:
+            pos = file_storage.stream.tell()
+            file_storage.stream.seek(0)
+            with Image.open(file_storage.stream) as img:
+                img.verify()
+            file_storage.stream.seek(pos)
+            return True
+        except Exception:
+            try:
+                file_storage.stream.seek(0)
+            except Exception:
+                pass
+            return False
+    return True
+
+
+def _lam_sach_tu_chuoi(text: str) -> str:
+    s = (text or "").strip()
+    s = re.sub(r"\s*\([^)]*\)\s*", " ", s)
+    s = re.sub(r"\s+", " ", s).strip()
+    return s
+
+
+def _lam_sach_nghia_chuoi(text: str) -> str:
+    s = (text or "").strip()
+    s = re.sub(r"\s*\([^)]*\)\s*", " ", s)
+    s = re.sub(r"\s*/\s*", " / ", s)
+    s = re.sub(r"\s+", " ", s).strip()
+    return s
+
+
+def _lam_sach_vi_du_chuoi(text: str) -> str:
+    s = (text or "").strip()
+    s = re.sub(r"\s+", " ", s).strip()
+    return s
+
+
+def _chuan_hoa_du_lieu_tu(danh_sach_tu: list) -> list:
+    if not isinstance(danh_sach_tu, list):
+        return []
+    for tu in danh_sach_tu:
+        if not isinstance(tu, dict):
+            continue
+        tu["word"] = _lam_sach_tu_chuoi(tu.get("word", ""))
+        tu["meaning"] = _lam_sach_nghia_chuoi(tu.get("meaning", ""))
+        if "example" in tu and tu["example"] is not None:
+            tu["example"] = _lam_sach_vi_du_chuoi(tu.get("example", ""))
+        if "example_vi" in tu and tu["example_vi"] is not None:
+            tu["example_vi"] = _lam_sach_nghia_chuoi(tu.get("example_vi", ""))
+    return danh_sach_tu
+
+
+def _tai_va_chuan_hoa_du_lieu() -> list:
+    danh_sach_tu = tai_du_lieu(DUONG_DAN_DU_LIEU)
+    return _chuan_hoa_du_lieu_tu(danh_sach_tu)
+
+
+def _chuan_hoa_trang_thai(trang_thai: dict, danh_sach_tu: list) -> dict:
+    if not isinstance(trang_thai, dict):
+        trang_thai = tai_trang_thai()
+
+    ds_chu_de = lay_danh_sach_chu_de(danh_sach_tu)
+    chu_de_hien_tai = trang_thai.get("chu_de_dang_chon", "ALL")
+
+    if chu_de_hien_tai != "ALL" and chu_de_hien_tai not in ds_chu_de:
+        chu_de_hien_tai = "ALL"
+        trang_thai["chu_de_dang_chon"] = "ALL"
+
+    tu_hien_tai = lay_tu_hien_tai(danh_sach_tu, trang_thai)
+    if tu_hien_tai is not None:
+        trang_thai["tu_hien_tai_id"] = tu_hien_tai.get("id")
+    else:
+        trang_thai["tu_hien_tai_id"] = None
+
+    return trang_thai
+
+
+def _lay_hoac_tao_mp3(text: str, lang: str = "en") -> str | None:
+    clean_text = (text or "").strip()
+    if not clean_text:
+        return None
+    clean_text = clean_text[:200]
+    lang = "vi" if lang == "vi" else "en"
+
+    key = hashlib.md5(f"{lang}:{clean_text}".encode("utf-8")).hexdigest()
+    filename = f"{key}.mp3"
+    filepath = os.path.join(THU_MUC_CACHE_MP3, filename)
+
+    if os.path.exists(filepath) and os.path.getsize(filepath) > 0:
+        return f"/static/audio_cache/{filename}"
+
+    if gTTS is not None:
+        try:
+            tts = gTTS(text=clean_text, lang=lang)
+            tts.save(filepath)
+            if os.path.exists(filepath) and os.path.getsize(filepath) > 0:
+                return f"/static/audio_cache/{filename}"
+        except Exception as err:
+            print("Loi gTTS:", err)
+
+    try:
+        q = urllib.parse.quote(clean_text)
+        url = f"https://translate.google.com/translate_tts?ie=UTF-8&q={q}&tl={lang}&client=tw-ob"
+        req = urllib.request.Request(
+            url,
+            headers={
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
+            },
+        )
+        with urllib.request.urlopen(req, timeout=6) as resp:
+            audio_bytes = resp.read()
+            if audio_bytes and len(audio_bytes) > 100:
+                with open(filepath, "wb") as f:
+                    f.write(audio_bytes)
+                return f"/static/audio_cache/{filename}"
+    except Exception as err:
+        print("Loi tai mp3 fallback:", err)
+
+    return None
+
+
+GIAO_DIEN = r"""<!DOCTYPE html>
 <html lang="vi">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="mobile-web-app-capable" content="yes" />
-  <link rel="manifest" href="{{ url_for('manifest_json') }}" />
-  <title>Học Từ Vựng Du Lịch</title>
-  <style>
-    * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif; }
-    body {
-      margin: 0;
-      min-height: 100vh;
-      background: #0f172a;
-      color: #f8fafc;
-      display: flex;
-      justify-content: center;
-      padding: 10px 12px;
-      {% if hinh_nen %}
-      background-image: linear-gradient(rgba(15, 23, 42, 0.72), rgba(15, 23, 42, 0.85)), url("{{ hinh_nen }}");
-      background-size: cover;
-      background-position: center;
-      background-attachment: fixed;
-      {% endif %}
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="theme-color" content="#3B2314">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Vocab Study">
+<link rel="manifest" href="/manifest.json">
+<title>Học Từ Vựng Theo Chủ Đề</title>
+<style>
+  :root {
+    --bg-overlay: rgba(247, 241, 232, 0.72);
+    --card-bg: rgba(255, 253, 249, 0.90);
+    --card-soft: rgba(253, 248, 240, 0.86);
+    --ink: #2C1A11;
+    --muted: #6B5344;
+    --brown: #5C3A21;
+    --brown-dark: #3B2314;
+    --brown-light: #EFE3D2;
+    --gold: #C88A2B;
+    --gold-soft: #F8E8C8;
+    --green: #2E6F40;
+    --green-bg: #E3F3E8;
+    --red: #A63A2B;
+    --red-bg: #FBE6E3;
+    --border: rgba(92, 58, 33, 0.16);
+    --shadow: 0 10px 28px rgba(44, 26, 17, 0.12);
+    --radius: 20px;
+  }
+
+  * {
+    box-sizing: border-box;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    color: var(--ink);
+    background-color: #2C1A11;
+    background-image:
+      linear-gradient(var(--bg-overlay), var(--bg-overlay)),
+      url("{{ bg_image }}");
+    background-size: cover;
+    background-position: center;
+    background-attachment: fixed;
+    padding: 14px 14px 40px;
+  }
+
+  .app-wrap {
+    max-width: 780px;
+    margin: 0 auto;
+  }
+
+  .topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    background: var(--card-bg);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 12px 16px;
+    box-shadow: var(--shadow);
+    margin-bottom: 12px;
+    flex-wrap: wrap;
+  }
+
+  .brand-title {
+    font-size: 18px;
+    font-weight: 800;
+    color: var(--brown-dark);
+    margin: 0;
+    letter-spacing: -0.2px;
+  }
+
+  .brand-sub {
+    font-size: 12px;
+    color: var(--muted);
+    margin-top: 2px;
+  }
+
+  .top-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .btn {
+    border: 1px solid var(--border);
+    background: #FFFDF9;
+    color: var(--ink);
+    border-radius: 12px;
+    padding: 8px 12px;
+    font-size: 13px;
+    font-weight: 700;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    text-decoration: none;
+    transition: transform 0.12s ease, background 0.15s ease;
+  }
+
+  .btn:active {
+    transform: scale(0.97);
+  }
+
+  .btn-primary {
+    background: var(--brown);
+    color: #FFF;
+    border-color: var(--brown);
+  }
+
+  .btn-gold {
+    background: var(--gold);
+    color: #FFF;
+    border-color: var(--gold);
+  }
+
+  .btn-soft {
+    background: var(--brown-light);
+    color: var(--brown-dark);
+  }
+
+  .btn-danger {
+    background: var(--red-bg);
+    color: var(--red);
+    border-color: rgba(166, 58, 43, 0.25);
+  }
+
+  .stats-bar {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+
+  .stat-box {
+    background: var(--card-bg);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 10px 12px;
+    text-align: center;
+    box-shadow: var(--shadow);
+  }
+
+  .stat-num {
+    font-size: 18px;
+    font-weight: 800;
+    color: var(--brown-dark);
+  }
+
+  .stat-label {
+    font-size: 11px;
+    color: var(--muted);
+    margin-top: 2px;
+  }
+
+  .card {
+    background: var(--card-bg);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border: 1px solid var(--border);
+    border-radius: 24px;
+    padding: 18px;
+    box-shadow: var(--shadow);
+    margin-bottom: 12px;
+  }
+
+  .topic-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-bottom: 12px;
+  }
+
+  select, input[type="text"], textarea {
+    width: 100%;
+    border: 1px solid rgba(92, 58, 33, 0.24);
+    background: rgba(255, 255, 255, 0.92);
+    color: var(--ink);
+    border-radius: 12px;
+    padding: 10px 12px;
+    font-size: 14px;
+    font-family: inherit;
+  }
+
+  select {
+    width: auto;
+    min-width: 190px;
+    padding: 8px 12px;
+    font-weight: 700;
+  }
+
+  .word-stage {
+    background: var(--card-soft);
+    border: 1px solid var(--border);
+    border-radius: 20px;
+    padding: 20px 16px;
+    text-align: center;
+  }
+
+  .badge-row {
+    display: flex;
+    justify-content: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-bottom: 10px;
+  }
+
+  .badge {
+    font-size: 11px;
+    font-weight: 700;
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: var(--brown-light);
+    color: var(--brown-dark);
+  }
+
+  .badge-gold {
+    background: var(--gold-soft);
+    color: #7A4E0B;
+  }
+
+  .badge-green {
+    background: var(--green-bg);
+    color: var(--green);
+  }
+
+  .word-main {
+    font-size: 32px;
+    font-weight: 800;
+    color: var(--brown-dark);
+    margin: 6px 0 4px;
+    word-break: break-word;
+  }
+
+  .ipa-text {
+    font-size: 15px;
+    color: var(--muted);
+    margin-bottom: 12px;
+  }
+
+  .audio-row {
+    display: flex;
+    justify-content: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-bottom: 14px;
+  }
+
+  .meaning-box {
+    background: #FFFDF9;
+    border: 1px dashed rgba(92, 58, 33, 0.28);
+    border-radius: 16px;
+    padding: 14px;
+    margin-top: 10px;
+    text-align: left;
+    display: none;
+  }
+
+  .meaning-box.show {
+    display: block;
+  }
+
+  .meaning-en {
+    font-size: 16px;
+    font-weight: 700;
+    color: var(--brown-dark);
+    margin-bottom: 4px;
+  }
+
+  .meaning-vi {
+    font-size: 15px;
+    color: var(--ink);
+    margin-bottom: 8px;
+  }
+
+  .example-box {
+    font-size: 13px;
+    color: var(--muted);
+    background: var(--brown-light);
+    padding: 10px 12px;
+    border-radius: 12px;
+  }
+
+  .action-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    margin-top: 14px;
+  }
+
+  .btn-big {
+    padding: 13px 14px;
+    font-size: 15px;
+    border-radius: 14px;
+    justify-content: center;
+  }
+
+  .panel {
+    display: none;
+    margin-top: 12px;
+    background: var(--card-soft);
+    border: 1px solid var(--border);
+    border-radius: 18px;
+    padding: 14px;
+  }
+
+  .panel.show {
+    display: block;
+  }
+
+  .form-group {
+    margin-bottom: 10px;
+  }
+
+  .form-label {
+    display: block;
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--brown-dark);
+    margin-bottom: 4px;
+  }
+
+  .quiz-option {
+    width: 100%;
+    text-align: left;
+    padding: 12px 14px;
+    border-radius: 12px;
+    border: 1px solid var(--border);
+    background: #FFF;
+    font-size: 14px;
+    font-weight: 600;
+    margin-bottom: 8px;
+    cursor: pointer;
+  }
+
+  .quiz-option.dung {
+    background: var(--green-bg);
+    border-color: var(--green);
+    color: var(--green);
+  }
+
+  .quiz-option.sai {
+    background: var(--red-bg);
+    border-color: var(--red);
+    color: var(--red);
+  }
+
+  .compact-mode .stats-bar,
+  .compact-mode .topic-row,
+  .compact-mode .panel,
+  .compact-mode #topSecondaryBtns {
+    display: none !important;
+  }
+
+  .compact-mode .card {
+    padding: 12px;
+  }
+
+  .compact-mode .word-stage {
+    padding: 14px 12px;
+  }
+
+  .compact-mode .word-main {
+    font-size: 26px;
+  }
+
+  @media (max-width: 600px) {
+    .stats-bar {
+      grid-template-columns: repeat(2, 1fr);
     }
-    .khung-dien-thoai {
-      width: 100%;
-      max-width: 440px;
-      background: rgba(30, 41, 59, 0.94);
-      backdrop-filter: blur(10px);
-      border: 1px solid rgba(148, 163, 184, 0.25);
-      border-radius: 22px;
-      padding: 14px;
-      box-shadow: 0 18px 40px rgba(0, 0, 0, 0.45);
-      align-self: flex-start;
+    .word-main {
+      font-size: 28px;
     }
-    .dau-trang {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      font-size: 12px;
-      color: #cbd5e1;
-      margin-bottom: 10px;
-      gap: 8px;
+    .action-grid {
+      grid-template-columns: 1fr;
     }
-    .nhan-chu-de {
-      background: rgba(59, 130, 246, 0.25);
-      border: 1px solid rgba(96, 165, 250, 0.45);
-      color: #bfdbfe;
-      padding: 5px 11px;
-      border-radius: 999px;
-      font-weight: 700;
-    }
-    .thanh-chu-de {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 6px;
-      margin-bottom: 10px;
-    }
-    .nut-chu-de {
-      border: 1px solid rgba(148, 163, 184, 0.3);
-      background: rgba(15, 23, 42, 0.75);
-      color: #e2e8f0;
-      border-radius: 999px;
-      padding: 6px 11px;
-      font-size: 12px;
-      font-weight: 600;
-      cursor: pointer;
-    }
-    .nut-chu-de.dang-chon {
-      background: #2563eb;
-      border-color: #60a5fa;
-      color: #ffffff;
-    }
-    .the-tu {
-      background: rgba(15, 23, 42, 0.88);
-      border: 1px solid rgba(148, 163, 184, 0.28);
-      border-radius: 20px;
-      padding: 20px 16px;
-      text-align: center;
-      margin-bottom: 10px;
-      cursor: pointer;
-      {% if hinh_nen %}
-      background-image: linear-gradient(rgba(15, 23, 42, 0.78), rgba(15, 23, 42, 0.88)), url("{{ hinh_nen }}");
-      background-size: cover;
-      background-position: center;
-      {% endif %}
-    }
-    .tu-tieng-anh {
-      font-size: 30px;
-      font-weight: 800;
-      color: #ffffff;
-      margin-bottom: 6px;
-      line-height: 1.2;
-    }
-    .phien-am {
-      font-size: 14px;
-      color: #fcd34d;
-      margin-bottom: 8px;
-    }
-    .nghia-tu {
-      font-size: 20px;
-      font-weight: 700;
-      color: #6ee7b7;
-      margin-top: 6px;
-    }
-    .hop-nghia {
-      display: block;
-      margin-top: 10px;
-      padding-top: 10px;
-      border-top: 1px dashed rgba(148, 163, 184, 0.3);
-      text-align: left;
-    }
-    .vi-du {
-      font-size: 13px;
-      color: #e2e8f0;
-      margin-top: 4px;
-      line-height: 1.45;
-    }
-    .hang-nut-phu {
-      display: flex;
-      flex-wrap: wrap;
-      justify-content: center;
-      gap: 8px;
-      margin-bottom: 10px;
-    }
-    .nut-phu {
-      background: rgba(51, 65, 85, 0.92);
-      color: #f8fafc;
-      border: 1px solid rgba(148, 163, 184, 0.25);
-      border-radius: 12px;
-      padding: 9px 12px;
-      font-size: 13px;
-      font-weight: 600;
-      cursor: pointer;
-      text-decoration: none;
-    }
-    .nhom-nut-chinh {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 10px;
-      margin-bottom: 10px;
-    }
-    .nut-hoc-tiep {
-      background: #d97706;
-      color: #ffffff;
-      border: none;
-      border-radius: 14px;
-      padding: 14px 10px;
-      font-size: 14px;
-      font-weight: 700;
-      cursor: pointer;
-    }
-    .nut-da-nho {
-      background: #059669;
-      color: #ffffff;
-      border: none;
-      border-radius: 14px;
-      padding: 14px 10px;
-      font-size: 14px;
-      font-weight: 700;
-      cursor: pointer;
-    }
-    .hop-tuy-chinh {
-      background: rgba(15, 23, 42, 0.78);
-      border: 1px solid rgba(148, 163, 184, 0.2);
-      border-radius: 16px;
-      padding: 11px 12px;
-      margin-top: 8px;
-      font-size: 13px;
-    }
-    .hop-tuy-chinh summary {
-      cursor: pointer;
-      font-weight: 700;
-      color: #93c5fd;
-    }
-    .truong-nhap {
-      width: 100%;
-      margin-top: 8px;
-      padding: 9px 10px;
-      border-radius: 10px;
-      border: 1px solid #475569;
-      background: #1e293b;
-      color: #f8fafc;
-      font-size: 13px;
-    }
-    .nut-luu {
-      width: 100%;
-      margin-top: 9px;
-      padding: 10px;
-      border-radius: 11px;
-      border: none;
-      background: #2563eb;
-      color: #ffffff;
-      font-weight: 700;
-      font-size: 13px;
-      cursor: pointer;
-    }
-    .lua-chon-test {
-      width: 100%;
-      text-align: left;
-      padding: 10px 12px;
-      margin-top: 8px;
-      border-radius: 11px;
-      border: 1px solid rgba(148, 163, 184, 0.3);
-      background: #1e293b;
-      color: #f8fafc;
-      font-size: 13px;
-      cursor: pointer;
-    }
-    .lua-chon-test.dung {
-      background: rgba(5, 150, 105, 0.35);
-      border-color: #34d399;
-      color: #d1fae5;
-      font-weight: 700;
-    }
-    .lua-chon-test.sai {
-      background: rgba(220, 38, 38, 0.35);
-      border-color: #f87171;
-      color: #fee2e2;
-    }
-    .hop-dap-an-test {
-      margin-top: 10px;
-      padding: 10px 12px;
-      border-radius: 12px;
-      background: rgba(30, 41, 59, 0.92);
-      border: 1px solid rgba(96, 165, 250, 0.35);
-      font-size: 13px;
-      line-height: 1.5;
-    }
-    .hang-nut-test {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 8px;
-      margin-top: 10px;
-    }
-    .danh-sach-da-on {
-      margin-top: 8px;
-      max-height: 150px;
-      overflow-y: auto;
-      font-size: 12px;
-      color: #cbd5e1;
-      line-height: 1.5;
-    }
-    .thong-bao {
-      background: rgba(16, 185, 129, 0.2);
-      border: 1px solid rgba(52, 211, 153, 0.45);
-      color: #a7f3d0;
-      padding: 8px 10px;
-      border-radius: 10px;
-      font-size: 12px;
-      margin-bottom: 10px;
-    }
-    .che-do-1-tu .hop-nghia,
-    .che-do-1-tu .hop-tuy-chinh {
-      display: none;
-    }
-    .che-do-1-tu .the-tu {
-      padding: 18px 14px;
-      margin-bottom: 10px;
-    }
-    .che-do-1-tu .nhom-nut-chinh {
-      display: grid;
-      margin-bottom: 2px;
-    }
-  </style>
+  }
+</style>
 </head>
-<body>
-  <div class="khung-dien-thoai {% if che_do_1_tu %}che-do-1-tu{% endif %}">
-    <div class="dau-trang">
-      <span class="nhan-chu-de">{{ tu.chu_de }}</span>
-      <span>Đã nhớ: {{ so_da_nho }}/{{ tong_tu }} từ</span>
+<body class="{{ 'compact-mode' if trang_thai.get('che_do_gon') else '' }}">
+<div class="app-wrap">
+  <div class="topbar">
+    <div>
+      <h1 class="brand-title">Học Từ Vựng</h1>
+      <div class="brand-sub">Người học: <strong>{{ user_id }}</strong> · Chủ đề: <strong>{{ chu_de_dang_chon }}</strong></div>
     </div>
-
-    <form method="post" action="{{ url_for('chon_chu_de') }}" class="thanh-chu-de">
-      {% for cd in danh_sach_chu_de %}
-        <button
-          type="submit"
-          name="chu_de"
-          value="{{ cd }}"
-          class="nut-chu-de {% if cd|trim|lower == chu_de_dang_chon|trim|lower %}dang-chon{% endif %}"
-        >{{ cd }}</button>
-      {% endfor %}
-    </form>
-
-    {% if thong_bao %}
-    <div class="thong-bao">{{ thong_bao }}</div>
-    {% endif %}
-
-    <div class="the-tu" onclick="chamThePhatAm()">
-      <div class="tu-tieng-anh" id="tuAnh">{{ tu.tu }}</div>
-      <div class="phien-am">{{ tu.phien_am }}</div>
-      <div class="nghia-tu">{{ tu.nghia }}</div>
-
-      <div class="hop-nghia">
-        <div class="vi-du">Ví dụ: "{{ tu.vi_du }}"</div>
-      </div>
-    </div>
-
-    <div class="hang-nut-phu">
-      <button type="button" class="nut-phu" onclick="docTu(document.getElementById('tuAnh').innerText)">Phát âm</button>
-      <form method="post" action="{{ url_for('doi_che_do_1_tu') }}" style="display:inline;">
-        <button type="submit" class="nut-phu">
-          {% if che_do_1_tu %}Mở đầy đủ{% else %}Gọn 1 từ (Màn hình chính){% endif %}
-        </button>
+    <div class="top-actions" id="topSecondaryBtns">
+      <button type="button" class="btn btn-soft" onclick="togglePanel('panelAdd')">+ Thêm từ</button>
+      <button type="button" class="btn btn-gold" onclick="batDauTest()">Trắc nghiệm</button>
+      <button type="button" class="btn btn-soft" onclick="togglePanel('panelBg')">Đổi nền</button>
+      <button type="button" class="btn btn-soft" onclick="togglePanel('panelUser')">Đổi người dùng</button>
+      <form method="post" action="/doi-che-do-gon" style="display:inline;margin:0;">
+        <button type="submit" class="btn btn-primary">Gọn 1 từ</button>
       </form>
     </div>
-
-    <form method="post" action="{{ url_for('thao_tac') }}" class="nhom-nut-chinh">
-      <button type="submit" name="ket_qua" value="chua_nho" class="nut-hoc-tiep">Chưa nhớ (Học tiếp)</button>
-      <button type="submit" name="ket_qua" value="da_nho" class="nut-da-nho">Đã nhớ (Từ mới)</button>
-    </form>
-
-    <details class="hop-tuy-chinh">
-      <summary>Ghim ra màn hình chính điện thoại</summary>
-      <div style="margin-top:8px; font-size:12px; color:#cbd5e1; line-height:1.5;">
-        <div>• <strong>iPhone (Safari):</strong> bấm biểu tượng <em>Chia sẻ</em> → chọn <em>Thêm vào MH chính</em>.</div>
-        <div>• <strong>Android (Chrome / Cốc Cốc):</strong> bấm dấu <em>⋮</em> → chọn <em>Thêm vào màn hình chính</em>.</div>
-        <div style="margin-top:4px; color:#93c5fd;">Tip: Bật <em>Gọn 1 từ (Màn hình chính)</em> ở trên để mở màn hình chính chỉ tập trung đúng 1 từ.</div>
-      </div>
-    </details>
-
-    <details class="hop-tuy-chinh">
-      <summary>Từ đã ôn / đã nhớ ({{ so_da_nho }}/{{ tong_tu }})</summary>
-      <div class="danh-sach-da-on">
-        {% if danh_sach_da_nho %}
-          {% for item in danh_sach_da_nho %}
-            <div>• <strong>{{ item.tu }}</strong> [{{ item.chu_de }}]: {{ item.nghia }} (đã ôn: {{ item.so_lan_on or 0 }})</div>
-          {% endfor %}
-        {% else %}
-          <div>Chưa có từ nào được đánh dấu đã nhớ.</div>
-        {% endif %}
-      </div>
-    </details>
-
-    <details class="hop-tuy-chinh">
-      <summary>Thêm từ vựng mới</summary>
-      <form method="post" action="{{ url_for('them_tu_moi') }}">
-        <input class="truong-nhap" type="text" name="tu" placeholder="Từ tiếng Anh (vd: boarding pass)" required />
-        <input class="truong-nhap" type="text" name="nghia" placeholder="Nghĩa tiếng Việt (vd: thẻ lên máy bay)" required />
-        <input class="truong-nhap" type="text" name="chu_de" list="goiYChuDe" placeholder="Chủ đề (vd: Thủ tục, Máy bay, Mua sắm)" />
-        <datalist id="goiYChuDe">
-          {% for cd in danh_sach_chu_de %}
-            {% if cd != "Tất cả" %}
-              <option value="{{ cd }}"></option>
-            {% endif %}
-          {% endfor %}
-        </datalist>
-        <input class="truong-nhap" type="text" name="phien_am" placeholder="Phiên âm IPA (không bắt buộc)" />
-        <input class="truong-nhap" type="text" name="vi_du" placeholder="Câu ví dụ tiếng Anh (không bắt buộc)" />
-        <button type="submit" class="nut-luu">Lưu từ vựng mới</button>
-      </form>
-    </details>
-
-    <details class="hop-tuy-chinh" id="khoiBaiTest">
-      <summary>Bài test "{{ chu_de_dang_chon }}" ({{ so_cau_test }} từ)</summary>
-      <div style="margin-top:8px;">
-        <div id="tieuDeTest" style="font-weight:700; color:#a5b4fc; font-size:13px;">
-          Kiểm tra {{ so_cau_test }} từ trong "{{ chu_de_dang_chon }}"
-        </div>
-        <div id="noiDungCauHoi" style="margin-top:8px;">
-          <button type="button" class="nut-luu" onclick="batDauTest()">Bắt đầu bài test ({{ so_cau_test }} câu)</button>
-        </div>
-      </div>
-    </details>
-
-    <details class="hop-tuy-chinh">
-      <summary>Đặt hình nền theo ý bạn</summary>
-      <form method="post" action="{{ url_for('doi_anh_nen') }}" enctype="multipart/form-data">
-        <input class="truong-nhap" type="file" name="file_anh" accept="image/*" required />
-        <button type="submit" class="nut-luu">Tải ảnh nền lên</button>
-      </form>
-      {% if hinh_nen %}
-      <form method="post" action="{{ url_for('xoa_anh_nen') }}">
-        <button type="submit" class="nut-phu" style="width:100%; margin-top:6px;">Về ảnh nền mặc định</button>
-      </form>
-      {% endif %}
-    </details>
   </div>
 
-  <script>
-    const DU_LIEU_TEST_CHU_DE = {{ danh_sach_test_json | safe }};
+  <div class="stats-bar">
+    <div class="stat-box">
+      <div class="stat-num">{{ thong_ke.tong_so_tu }}</div>
+      <div class="stat-label">Tổng từ</div>
+    </div>
+    <div class="stat-box">
+      <div class="stat-num">{{ thong_ke.da_thuoc }}</div>
+      <div class="stat-label">Đã nhớ</div>
+    </div>
+    <div class="stat-box">
+      <div class="stat-num">{{ thong_ke.can_on }}</div>
+      <div class="stat-label">Cần ôn</div>
+    </div>
+    <div class="stat-box">
+      <div class="stat-num">{{ thong_ke.chuoi_dung }}</div>
+      <div class="stat-label">Chuỗi nhớ</div>
+    </div>
+  </div>
 
-    let cauHoiTest = [];
-    let chiSoCau = 0;
-    let soCauDung = 0;
+  <div class="card">
+    <div class="topic-row">
+      <form method="post" action="/chon-chu-de" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:0;">
+        <select name="chu_de" onchange="this.form.submit()">
+          <option value="ALL" {{ 'selected' if chu_de_dang_chon == 'ALL' else '' }}>Tất cả chủ đề ({{ danh_sach_tu|length }})</option>
+          {% for cd in ds_chu_de %}
+          <option value="{{ cd }}" {{ 'selected' if chu_de_dang_chon == cd else '' }}>{{ cd }}</option>
+          {% endfor %}
+        </select>
+      </form>
 
-    function lamSachNghiaDeHienThi(chu) {
-      if (!chu) return "";
-      return String(chu)
-        .replace(/\\(\\s*bản\\s*mở\\s*rộng(?:\\s*\\d+)?\\s*\\)/gi, "")
-        .replace(/\\s+/g, " ")
-        .trim();
-    }
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+        {% if trang_thai.get('che_do_gon') %}
+        <form method="post" action="/doi-che-do-gon" style="margin:0;">
+          <button type="submit" class="btn btn-soft">Thoát gọn 1 từ</button>
+        </form>
+        {% endif %}
+        {% if chu_de_dang_chon != 'ALL' %}
+        <form method="post" action="/dat-lai-chu-de" style="margin:0;" onsubmit="return confirm('Đặt lại tiến độ chủ đề này?');">
+          <input type="hidden" name="chu_de" value="{{ chu_de_dang_chon }}">
+          <button type="submit" class="btn btn-danger">Đặt lại chủ đề</button>
+        </form>
+        {% endif %}
+      </div>
+    </div>
 
-    function lamSachTuDeDoc(chu) {
-      if (!chu) return "";
-      return String(chu)
-        .replace(/#\\d+/g, "")
-        .replace(/\\([^)]*\\)/g, "")
-        .replace(/\\s+/g, " ")
-        .trim();
-    }
+    {% if tu_hien_tai %}
+    <div class="word-stage">
+      <div class="badge-row">
+        <span class="badge">{{ tu_hien_tai.get('topic', 'Chung') }}</span>
+        {% if tu_hien_tai.get('level') %}
+        <span class="badge badge-gold">{{ tu_hien_tai.get('level') }}</span>
+        {% endif %}
+        {% if tu_hien_tai.get('mastered') %}
+        <span class="badge badge-green">Đã nhớ</span>
+        {% endif %}
+      </div>
 
-    function lamSachViDuDeDoc(chu) {
-      if (!chu) return "";
-      return String(chu)
-        .replace(/\\(Practice card\\s*#?\\d+\\)/gi, "")
-        .replace(/#\\d+/g, "")
-        .replace(/\\s+/g, " ")
-        .trim();
-    }
+      <div class="word-main" id="currentWordText">{{ tu_hien_tai.get('word', '') }}</div>
+      {% if tu_hien_tai.get('ipa') %}
+      <div class="ipa-text">{{ tu_hien_tai.get('ipa') }}</div>
+      {% endif %}
 
-    let trinhPhatAmChung = null;
+      <div class="audio-row">
+        <button type="button" class="btn btn-primary" onclick="phatAm(document.getElementById('currentWordText').innerText, 'en')">🔊 Nghe từ</button>
+        {% if tu_hien_tai.get('example') %}
+        <button type="button" class="btn btn-soft" onclick="phatAm({{ tu_hien_tai.get('example', '')|tojson }}, 'en')">🔉 Nghe ví dụ</button>
+        {% endif %}
+        <button type="button" class="btn btn-soft" onclick="toggleMeaning()">👁️ Xem nghĩa</button>
+      </div>
 
-    function phatAmNoiDung(chu) {
-      const noiDung = String(chu || "").trim();
-      if (!noiDung) return;
-      try {
-        if (!trinhPhatAmChung) {
-          trinhPhatAmChung = new Audio();
-          trinhPhatAmChung.preload = "auto";
-        }
-        trinhPhatAmChung.pause();
-        trinhPhatAmChung.currentTime = 0;
-        const urlPhatAm = `/phat-am?text=${encodeURIComponent(noiDung)}`;
-        trinhPhatAmChung.src = urlPhatAm;
-        const prom = trinhPhatAmChung.play();
-        if (prom && typeof prom.catch === "function") {
-          prom.catch(function() {
-            if ("speechSynthesis" in window) {
-              try {
-                window.speechSynthesis.cancel();
-                const loiNoi = new SpeechSynthesisUtterance(noiDung);
-                loiNoi.lang = "en-US";
-                window.speechSynthesis.speak(loiNoi);
-              } catch (e) {}
-            }
-          });
-        }
-      } catch (e) {
-        if ("speechSynthesis" in window) {
-          try {
-            window.speechSynthesis.cancel();
-            const loiNoi = new SpeechSynthesisUtterance(noiDung);
-            loiNoi.lang = "en-US";
-            window.speechSynthesis.speak(loiNoi);
-          } catch (err) {}
-        }
+      <div class="meaning-box" id="meaningBox">
+        {% if tu_hien_tai.get('pos') %}
+        <div class="badge" style="margin-bottom:6px;">{{ tu_hien_tai.get('pos') }}</div>
+        {% endif %}
+        <div class="meaning-vi">{{ tu_hien_tai.get('meaning', '') }}</div>
+        {% if tu_hien_tai.get('example') %}
+        <div class="example-box">
+          <div><strong>VD:</strong> {{ tu_hien_tai.get('example') }}</div>
+          {% if tu_hien_tai.get('example_vi') %}
+          <div style="margin-top:4px;">{{ tu_hien_tai.get('example_vi') }}</div>
+          {% endif %}
+        </div>
+        {% endif %}
+      </div>
+
+      <div class="action-grid">
+        <form method="post" action="/thao-tac" style="margin:0;">
+          <input type="hidden" name="word_id" value="{{ tu_hien_tai.get('id') }}">
+          <input type="hidden" name="chu_de" value="{{ chu_de_dang_chon }}">
+          <input type="hidden" name="ket_qua" value="chua_nho">
+          <button type="submit" class="btn btn-danger btn-big" style="width:100%;">❌ Chưa nhớ</button>
+        </form>
+
+        <form method="post" action="/thao-tac" style="margin:0;">
+          <input type="hidden" name="word_id" value="{{ tu_hien_tai.get('id') }}">
+          <input type="hidden" name="chu_de" value="{{ chu_de_dang_chon }}">
+          <input type="hidden" name="ket_qua" value="da_nho">
+          <button type="submit" class="btn btn-primary btn-big" style="width:100%;" {% if tu_hien_tai.get('mastered') %}style="background:#2E6F40;border-color:#2E6F40;"{% endif %}>✅ Đã nhớ</button>
+        </form>
+      </div>
+    </div>
+    {% else %}
+    <div class="word-stage">
+      <div style="font-size:16px;font-weight:700;margin-bottom:8px;">Chưa có từ vựng nào trong chủ đề này.</div>
+      <button type="button" class="btn btn-primary" onclick="togglePanel('panelAdd')">+ Thêm từ mới ngay</button>
+    </div>
+    {% endif %}
+
+    <!-- Panel Thêm từ -->
+    <div class="panel" id="panelAdd">
+      <h3 style="margin:0 0 10px;font-size:16px;">Thêm từ vựng mới</h3>
+      <form method="post" action="/them-tu">
+        <div class="form-group">
+          <label class="form-label">Từ / cụm từ tiếng Anh</label>
+          <input type="text" name="word" required placeholder="Ví dụ: boarding pass">
+        </div>
+        <div class="form-group">
+          <label class="form-label">Nghĩa tiếng Việt</label>
+          <input type="text" name="meaning" required placeholder="Ví dụ: thẻ lên máy bay">
+        </div>
+        <div class="form-group">
+          <label class="form-label">Chủ đề</label>
+          <input type="text" name="topic" value="{{ '' if chu_de_dang_chon == 'ALL' else chu_de_dang_chon }}" placeholder="Ví dụ: Travel, Daily...">
+        </div>
+        <div class="form-group">
+          <label class="form-label">Câu ví dụ (tuỳ chọn)</label>
+          <input type="text" name="example" placeholder="Ví dụ: Please show your boarding pass at the gate.">
+        </div>
+        <div class="form-group">
+          <label class="form-label">Dịch ví dụ (tuỳ chọn)</label>
+          <input type="text" name="example_vi" placeholder="Ví dụ: Vui lòng xuất trình thẻ lên máy bay tại cổng.">
+        </div>
+        <div style="display:flex;gap:8px;justify-content:flex-end;">
+          <button type="button" class="btn btn-soft" onclick="togglePanel('panelAdd')">Đóng</button>
+          <button type="submit" class="btn btn-primary">Lưu từ</button>
+        </div>
+      </form>
+    </div>
+
+    <!-- Panel Đổi ảnh nền -->
+    <div class="panel" id="panelBg">
+      <h3 style="margin:0 0 10px;font-size:16px;">Đổi ảnh nền</h3>
+      <form method="post" action="/doi-anh-nen" enctype="multipart/form-data" style="margin-bottom:10px;">
+        <div class="form-group">
+          <label class="form-label">Chọn ảnh (PNG, JPG, JPEG, WEBP)</label>
+          <input type="file" name="bg_file" accept=".png,.jpg,.jpeg,.webp,image/*" required>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button type="submit" class="btn btn-primary">Tải ảnh nền lên</button>
+          <button type="button" class="btn btn-soft" onclick="togglePanel('panelBg')">Đóng</button>
+        </div>
+      </form>
+      <form method="post" action="/reset-anh-nen" style="margin:0;">
+        <button type="submit" class="btn btn-soft">Về ảnh nền mặc định</button>
+      </form>
+    </div>
+
+    <!-- Panel Đổi người dùng -->
+    <div class="panel" id="panelUser">
+      <h3 style="margin:0 0 10px;font-size:16px;">Chuyển hồ sơ người học</h3>
+      <form method="post" action="/doi-nguoi-dung">
+        <div class="form-group">
+          <label class="form-label">Tên / mã người dùng</label>
+          <input type="text" name="user_id" value="{{ user_id }}" required placeholder="Ví dụ: cebio">
+        </div>
+        <div style="display:flex;gap:8px;">
+          <button type="submit" class="btn btn-primary">Chuyển người dùng</button>
+          <button type="button" class="btn btn-soft" onclick="togglePanel('panelUser')">Đóng</button>
+        </div>
+      </form>
+    </div>
+
+    <!-- Panel Trắc nghiệm -->
+    <div class="panel" id="panelQuiz">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+        <h3 style="margin:0;font-size:16px;">Trắc nghiệm nhanh</h3>
+        <button type="button" class="btn btn-soft" onclick="togglePanel('panelQuiz')">Đóng</button>
+      </div>
+      <div id="quizContent"></div>
+    </div>
+  </div>
+</div>
+
+<audio id="audioPlayer" preload="none"></audio>
+
+<script>
+  const DANH_SACH_TU = {{ danh_sach_tu_loc|tojson }};
+  const NGAN_HANG_DAP_AN = {{ ngan_hang_dap_an|tojson }};
+  let currentAudio = null;
+
+  function togglePanel(id) {
+    const panels = document.querySelectorAll(".panel");
+    panels.forEach(p => {
+      if (p.id === id) {
+        p.classList.toggle("show");
+      } else {
+        p.classList.remove("show");
       }
+    });
+  }
+
+  function toggleMeaning() {
+    const box = document.getElementById("meaningBox");
+    if (box) box.classList.toggle("show");
+  }
+
+  async function phatAm(text, lang = "en") {
+    const clean = (text || "").trim();
+    if (!clean) return;
+
+    if (currentAudio) {
+      currentAudio.pause();
+      currentAudio.currentTime = 0;
     }
 
-    function docTu(chu) {
-      phatAmNoiDung(lamSachTuDeDoc(chu));
-    }
-
-    function docViDu(chu) {
-      phatAmNoiDung(lamSachViDuDeDoc(chu));
-    }
-
-    function chamThePhatAm() {
-      const el = document.getElementById("tuAnh");
-      if (el) docTu(el.innerText);
-    }
-
-    function tronMang(arr) {
-      const copy = arr.slice();
-      for (let i = copy.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1));
-        [copy[i], copy[j]] = [copy[j], copy[i]];
-      }
-      return copy;
-    }
-
-    function batDauTest() {
-      if (!Array.isArray(DU_LIEU_TEST_CHU_DE) || DU_LIEU_TEST_CHU_DE.length === 0) return;
-      const khoi = document.getElementById("khoiBaiTest");
-      if (khoi) khoi.open = true;
-
-      const danhSachSach = DU_LIEU_TEST_CHU_DE.map((item, idx) => ({
-        ...item,
-        _key: item.id !== undefined && item.id !== null ? String(item.id) : `idx_${idx}`,
-        tu: lamSachTuDeDoc(item.tu || ""),
-        nghia: lamSachNghiaDeHienThi(item.nghia || ""),
-        vi_du: lamSachViDuDeDoc(item.vi_du || ""),
-      }));
-
-      const dsCauHoi = tronMang(danhSachSach);
-      const nganHangDapAn = danhSachSach.map((x) => x.nghia).filter(Boolean);
-
-      cauHoiTest = dsCauHoi.map((item) => {
-        const dapAnDung = item.nghia || "";
-        const nhieu = tronMang(
-          danhSachSach.filter((x) => x._key !== item._key && x.nghia && x.nghia !== dapAnDung)
-        )
-          .slice(0, 3)
-          .map((x) => x.nghia);
-
-        if (nhieu.length < 3) {
-          for (const g of tronMang(nganHangDapAn)) {
-            if (nhieu.length >= 3) break;
-            if (g && g !== dapAnDung && !nhieu.includes(g)) nhieu.push(g);
-          }
-        }
-
-        const luaChon = tronMang([dapAnDung, ...nhieu]);
-        return {
-          tu: item.tu,
-          phien_am: item.phien_am || "",
-          vi_du: item.vi_du,
-          dapAnDung,
-          luaChon,
-        };
+    try {
+      const res = await fetch("/api/tts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: clean, lang: lang })
       });
-      chiSoCau = 0;
-      soCauDung = 0;
-      hienThiCauHoi();
-    }
-
-    function hienThiCauHoi() {
-      const box = document.getElementById("noiDungCauHoi");
-      const tieuDe = document.getElementById("tieuDeTest");
-      if (!box || !tieuDe) return;
-
-      if (chiSoCau >= cauHoiTest.length) {
-        const tyLe = Math.round((soCauDung / cauHoiTest.length) * 100);
-        tieuDe.innerText = "Kết quả bài test";
-        box.innerHTML = `
-          <div style="font-size:15px; font-weight:700; color:#6ee7b7; margin-top:4px;">
-            Đúng ${soCauDung}/${cauHoiTest.length} câu (${tyLe}%)
-          </div>
-          <div style="font-size:12px; color:#cbd5e1; margin-top:4px;">
-            ${tyLe >= 80 ? "Bạn nhớ rất chắc phần từ vựng này!" : "Khá tốt, hãy ôn thêm các từ chưa chắc rồi làm lại nhé."}
-          </div>
-          <button type="button" class="nut-luu" onclick="batDauTest()">Làm lại bài test</button>
-        `;
-        return;
-      }
-
-      const q = cauHoiTest[chiSoCau];
-      tieuDe.innerText = `Câu ${chiSoCau + 1}/${cauHoiTest.length}`;
-      const buttonsHtml = q.luaChon
-        .map(
-          (opt, idx) =>
-            `<button type="button" class="lua-chon-test" data-opt-idx="${idx}" onclick="chonDapAn(${idx})">${opt}</button>`
-        )
-        .join("");
-
-      box.innerHTML = `
-        <div style="font-size:20px; font-weight:800; color:#ffffff;">${q.tu}</div>
-        <div style="font-size:13px; color:#fcd34d;">${q.phien_am}</div>
-        <div style="font-size:12px; color:#cbd5e1; margin-top:6px;">Chọn nghĩa tiếng Việt đúng:</div>
-        <div id="danhSachLuaChonTest">${buttonsHtml}</div>
-        <div id="phanHoiTest"></div>
-      `;
-    }
-
-    function chonDapAn(optIdx) {
-      const q = cauHoiTest[chiSoCau];
-      if (!q) return;
-      const chon = q.luaChon[optIdx];
-      const dung = q.dapAnDung;
-      const tatCa = document.querySelectorAll("#danhSachLuaChonTest .lua-chon-test");
-
-      tatCa.forEach((b) => {
-        b.disabled = true;
-        if (b.innerText === dung) {
-          b.classList.add("dung");
+      if (res.ok) {
+        const data = await res.json();
+        if (data && data.url) {
+          const player = document.getElementById("audioPlayer");
+          player.src = data.url;
+          currentAudio = player;
+          await player.play();
+          return;
         }
+      }
+    } catch (e) {
+      // Fallback sang speechSynthesis
+    }
+
+    if ("speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+      const utter = new SpeechSynthesisUtterance(clean);
+      utter.lang = lang === "vi" ? "vi-VN" : "en-US";
+      window.speechSynthesis.speak(utter);
+    }
+  }
+
+  function batDauTest() {
+    const panel = document.getElementById("panelQuiz");
+    const container = document.getElementById("quizContent");
+    if (!panel || !container) return;
+
+    document.querySelectorAll(".panel").forEach(p => {
+      if (p.id !== "panelQuiz") p.classList.remove("show");
+    });
+    panel.classList.add("show");
+
+    const pool = DANH_SACH_TU.filter(t => t.word && t.meaning);
+    if (!pool.length) {
+      container.innerHTML = "<div style='font-size:14px;color:var(--muted);'>Chưa có đủ từ vựng để tạo câu hỏi trắc nghiệm.</div>";
+      return;
+    }
+
+    const item = pool[Math.floor(Math.random() * pool.length)];
+    const dapAnDung = item.meaning;
+
+    const nhiễuPool = NGAN_HANG_DAP_AN.filter(m => m && m !== dapAnDung);
+    const shuffledDistractors = [...nhiễuPool].sort(() => Math.random() - 0.5).slice(0, 3);
+    const luaChon = [dapAnDung, ...shuffledDistractors].sort(() => Math.random() - 0.5);
+
+    let html = `
+      <div style="margin-bottom:10px;font-size:14px;color:var(--muted);">Chọn nghĩa đúng cho từ:</div>
+      <div style="font-size:22px;font-weight:800;color:var(--brown-dark);margin-bottom:12px;">
+        ${escapeHtml(item.word)}
+        <button type="button" class="btn btn-soft" style="margin-left:8px;padding:5px 10px;" onclick="phatAm(${JSON.stringify(item.word)}, 'en')">🔊</button>
+      </div>
+    `;
+
+    luaChon.forEach((opt, idx) => {
+      html += `<button type="button" class="quiz-option" data-idx="${idx}" onclick="chonDapAn(this, ${idx === luaChon.indexOf(dapAnDung)}, ${JSON.stringify(dapAnDung)})">${escapeHtml(opt)}</button>`;
+    });
+
+    html += `<div id="quizFeedback" style="margin-top:8px;font-size:13px;font-weight:700;"></div>`;
+    html += `<div style="margin-top:10px;"><button type="button" class="btn btn-gold" onclick="batDauTest()">Câu tiếp theo</button></div>`;
+    container.innerHTML = html;
+  }
+
+  function chonDapAn(btn, laDung, dapAnDung) {
+    const allBtns = document.querySelectorAll("#quizContent .quiz-option");
+    allBtns.forEach(b => {
+      b.disabled = true;
+      if (b.dataset.dapAn === dapAnDung) {
+        b.classList.add("dung");
+      }
+    });
+
+    const fb = document.getElementById("quizFeedback");
+    if (laDung) {
+      btn.classList.add("dung");
+      if (fb) {
+        fb.style.color = "var(--green)";
+        fb.innerText = "Chính xác!";
+      }
+    } else {
+      btn.classList.add("sai");
+      allBtns.forEach(b => {
+        if (b.innerText === dapAnDung) b.classList.add("dung");
       });
-
-      const laDung = chon === dung;
-      if (laDung) {
-        soCauDung += 1;
-      } else if (tatCa[optIdx]) {
-        tatCa[optIdx].classList.add("sai");
-      }
-
-      const phanHoi = document.getElementById("phanHoiTest");
-      if (phanHoi) {
-        const nutKeTiepText = chiSoCau + 1 < cauHoiTest.length ? "Câu tiếp theo" : "Xem kết quả";
-        const nutNgheViDu = q.vi_du
-          ? `<button type="button" class="nut-phu" onclick='docViDu(${JSON.stringify(q.vi_du)})'>Nghe lại ví dụ</button>`
-          : "";
-
-        phanHoi.innerHTML = `
-          <div class="hop-dap-an-test">
-            <div style="font-weight:700; color:${laDung ? "#6ee7b7" : "#fca5a5"};">
-              ${laDung ? "Chính xác!" : "Chưa đúng"}
-            </div>
-            <div style="margin-top:4px;"><strong>Từ:</strong> ${q.tu} ${q.phien_am ? `<span style="color:#fcd34d;">(${q.phien_am})</span>` : ""}</div>
-            <div><strong>Đáp án đúng:</strong> <span style="color:#6ee7b7; font-weight:700;">${dung}</span></div>
-            ${q.vi_du ? `<div style="color:#cbd5e1; margin-top:4px;">Ví dụ: "${q.vi_du}"</div>` : ""}
-            <div class="hang-nut-test">
-              <button type="button" class="nut-phu" onclick='docTu(${JSON.stringify(q.tu)})'>Nghe lại từ</button>
-              ${nutNgheViDu}
-            </div>
-            <button type="button" class="nut-luu" onclick="chuyenCauTestTiep()">${nutKeTiepText}</button>
-          </div>
-        `;
+      if (fb) {
+        fb.style.color = "var(--red)";
+        fb.innerText = "Chưa đúng. Đáp án đúng là: " + dapAnDung;
       }
     }
+  }
 
-    function chuyenCauTestTiep() {
-      chiSoCau += 1;
-      hienThiCauHoi();
-    }
-  </script>
+  function escapeHtml(str) {
+    return String(str || "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+</script>
 </body>
 </html>
 """
 
 
-def _chuan_hoa_user_id(raw_id):
-    if not raw_id:
-        return ""
-    sach = re.sub(r"[^a-zA-Z0-9_-]", "", str(raw_id).strip())
-    return sach[:32]
-
-
-def _lay_hoac_tao_user_id():
-    cookie_id = _chuan_hoa_user_id(request.cookies.get(TEN_COOKIE_USER, ""))
-    if cookie_id:
-        return cookie_id, False
-    return uuid4().hex[:12], True
-
-
-def _tep_trang_thai_cua_user(user_id):
-    return os.path.join(THU_MUC_NGUOI_DUNG, f"state_{user_id}.json")
-
-
-def _gan_cookie_user(response, user_id):
-    response.set_cookie(
-        TEN_COOKIE_USER,
-        user_id,
-        max_age=60 * 60 * 24 * 365,
-        httponly=True,
-        samesite="Lax",
-    )
-    return response
-
-
-def _lam_sach_nghia_chuoi(nghia):
-    if not nghia:
-        return ""
-    sach = re.sub(r"\(\s*bản\s*mở\s*rộng(?:\s*\d+)?\s*\)", "", str(nghia), flags=re.IGNORECASE)
-    return re.sub(r"\s+", " ", sach).strip()
-
-
-def _lam_sach_tu_chuoi(tu):
-    if not tu:
-        return ""
-    sach = re.sub(r"#\d+", "", str(tu))
-    sach = re.sub(r"\([^)]*\)", "", sach)
-    return re.sub(r"\s+", " ", sach).strip()
-
-
-def _lam_sach_vi_du_chuoi(vi_du):
-    if not vi_du:
-        return ""
-    sach = re.sub(r"\(Practice card\s*#?\d+\)", "", str(vi_du), flags=re.IGNORECASE)
-    sach = re.sub(r"#\d+", "", sach)
-    return re.sub(r"\s+", " ", sach).strip()
-
-
-def _tai_tu_va_trang_thai(user_id):
-    danh_sach_tu_goc = doc_json(TEP_TU_VUNG, [])
-    if not isinstance(danh_sach_tu_goc, list):
-        danh_sach_tu_goc = []
-
-    danh_sach_tu = []
-    for item in danh_sach_tu_goc:
-        if not isinstance(item, dict):
-            continue
-        ban_sao = dict(item)
-        ban_sao["tu"] = _lam_sach_tu_chuoi(ban_sao.get("tu", ""))
-        ban_sao["nghia"] = _lam_sach_nghia_chuoi(ban_sao.get("nghia", ""))
-        ban_sao["vi_du"] = _lam_sach_vi_du_chuoi(ban_sao.get("vi_du", ""))
-        if ban_sao.get("chu_de") is not None:
-            ban_sao["chu_de"] = str(ban_sao.get("chu_de")).strip()
-        danh_sach_tu.append(ban_sao)
-
-    valid_ids = [item.get("id") for item in danh_sach_tu if "id" in item]
-    valid_set = set(valid_ids)
-
-    tep_state = _tep_trang_thai_cua_user(user_id)
-    trang_thai_goc = doc_json(tep_state, {})
-    if not isinstance(trang_thai_goc, dict):
-        trang_thai_goc = {}
-
-    chu_de_goc = (trang_thai_goc.get("chu_de_dang_chon") or "").strip()
-
-    trang_thai = chuan_hoa_trang_thai(trang_thai_goc)
-    if not isinstance(trang_thai, dict):
-        trang_thai = {}
-    for k, v in trang_thai_goc.items():
-        if k not in trang_thai:
-            trang_thai[k] = v
-
-    trang_thai["user_id"] = user_id
-
-    if chu_de_goc and not (trang_thai.get("chu_de_dang_chon") or "").strip():
-        trang_thai["chu_de_dang_chon"] = chu_de_goc
-    elif (
-        chu_de_goc
-        and chu_de_goc != "Tất cả"
-        and (trang_thai.get("chu_de_dang_chon") or "").strip() in ("", "Tất cả")
-    ):
-        trang_thai["chu_de_dang_chon"] = chu_de_goc
-
-    da_nho_ids = []
-    for tid in trang_thai.get("da_nho_ids", []):
-        if tid in valid_set and tid not in da_nho_ids:
-            da_nho_ids.append(tid)
-    trang_thai["da_nho_ids"] = da_nho_ids
-
-    so_lan_on_map = trang_thai.get("so_lan_on_theo_tu", {})
-    if not isinstance(so_lan_on_map, dict):
-        so_lan_on_map = {}
-    trang_thai["so_lan_on_theo_tu"] = so_lan_on_map
-
-    if not (trang_thai.get("chu_de_dang_chon") or "").strip():
-        trang_thai["chu_de_dang_chon"] = "Tất cả"
-    return danh_sach_tu, trang_thai
-
-
-def _lay_danh_sach_chu_de(danh_sach_tu):
-    chu_de_co_san = []
-    da_co = {"tất cả"}
-    for item in danh_sach_tu:
-        cd = (item.get("chu_de") or "").strip()
-        if cd and cd.lower() not in da_co:
-            da_co.add(cd.lower())
-            chu_de_co_san.append(cd)
-    return ["Tất cả"] + chu_de_co_san
-
-
-def _chuan_khop_chu_de(chu_de_dang_chon, danh_sach_chu_de):
-    cd_chuan = (chu_de_dang_chon or "").strip()
-    if not cd_chuan or cd_chuan.lower() == "tất cả":
-        return "Tất cả"
-    for cd in danh_sach_chu_de:
-        if cd.strip().lower() == cd_chuan.lower():
-            return cd
-    return "Tất cả"
-
-
-def _loc_tu_theo_chu_de(danh_sach_tu, chu_de_dang_chon):
-    cd_chuan = (chu_de_dang_chon or "").strip()
-    if not cd_chuan or cd_chuan.lower() == "tất cả":
-        return danh_sach_tu[:1000]
-    return [
-        item
-        for item in danh_sach_tu
-        if (item.get("chu_de") or "").strip().lower() == cd_chuan.lower()
-    ]
-
-
-def _lay_tu_theo_id_hoac_mac_dinh(danh_sach_tu, trang_thai):
-    id_hien_tai = trang_thai.get("tu_hien_tai_id")
-    if id_hien_tai is not None:
-        for item in danh_sach_tu:
-            if item.get("id") == id_hien_tai:
-                return item
-    return danh_sach_tu[0]
-
-
-def _chuyen_tu_ke_tiep(danh_sach_tu, trang_thai):
-    if not danh_sach_tu:
-        return
-    ids = [item.get("id") for item in danh_sach_tu if "id" in item]
-    if not ids:
-        return
-    hien_tai = trang_thai.get("tu_hien_tai_id")
-    if hien_tai in ids:
-        idx = (ids.index(hien_tai) + 1) % len(ids)
-    else:
-        idx = 0
-    trang_thai["tu_hien_tai_id"] = ids[idx]
-
-
-@app.route("/manifest.json")
-def manifest_json():
-    data = {
-        "name": "Học Từ Vựng Du Lịch",
-        "short_name": "Từ Vựng",
-        "start_url": "/",
-        "display": "standalone",
-        "background_color": "#0f172a",
-        "theme_color": "#0f172a",
-    }
-    return jsonify(data)
-
-
 @app.route("/")
 def trang_chu():
-    user_id, _ = _lay_hoac_tao_user_id()
-    tep_state = _tep_trang_thai_cua_user(user_id)
-    try:
-        danh_sach_tu, trang_thai = _tai_tu_va_trang_thai(user_id)
-        if not danh_sach_tu:
-            resp = make_response("Không có dữ liệu từ vựng trong words_travel.json", 400)
-            return _gan_cookie_user(resp, user_id)
-        danh_sach_chu_de = _lay_danh_sach_chu_de(danh_sach_tu)
-        chu_de_dang_chon = _chuan_khop_chu_de(
-            trang_thai.get("chu_de_dang_chon", "Tất cả"),
-            danh_sach_chu_de,
-        )
-        trang_thai["chu_de_dang_chon"] = chu_de_dang_chon
+    user_id = request.cookies.get("vocab_user_id", "default")
+    danh_sach_tu = _tai_va_chuan_hoa_du_lieu()
+    trang_thai = _doc_trang_thai_nguoi_dung(user_id)
+    trang_thai = _chuan_hoa_trang_thai(trang_thai, danh_sach_tu)
+    _ghi_trang_thai_nguoi_dung(user_id, trang_thai)
 
-        tu_theo_chu_de = _loc_tu_theo_chu_de(danh_sach_tu, chu_de_dang_chon)
-        nhom_hoc = tu_theo_chu_de if tu_theo_chu_de else danh_sach_tu
+    chu_de_dang_chon = trang_thai.get("chu_de_dang_chon", "ALL")
+    ds_chu_de = lay_danh_sach_chu_de(danh_sach_tu)
+    danh_sach_tu_loc = lay_tu_trong_chu_de(danh_sach_tu, chu_de_dang_chon)
+    tu_hien_tai = lay_tu_hien_tai(danh_sach_tu, trang_thai)
 
-        tu_hien_tai = _lay_tu_theo_id_hoac_mac_dinh(nhom_hoc, trang_thai)
-        if "id" in tu_hien_tai:
-            trang_thai["tu_hien_tai_id"] = tu_hien_tai["id"]
+    thong_ke = lay_thong_ke(danh_sach_tu, chu_de_dang_chon)
+    kha_nang = lay_tinh_kha_nang(danh_sach_tu, chu_de_dang_chon)
+    chu_ky = tinh_chu_ky_on_tap(danh_sach_tu, chu_de_dang_chon)
+    da_hoc_het_chu_de = kiem_tra_hoan_thanh_chu_de(danh_sach_tu, chu_de_dang_chon)
+    bang_xep_hang = lay_bang_xep_hang(danh_sach_tu)
 
-        _, kha_nang, chu_ky = lay_tu_hien_tai(nhom_hoc, trang_thai)
-        tu = tu_hien_tai
+    ngan_hang_dap_an = []
+    for t in danh_sach_tu:
+        m = (t.get("meaning") or "").strip()
+        if m and m not in ngan_hang_dap_an:
+            ngan_hang_dap_an.append(m)
 
-        try:
-            ghi_json(tep_state, trang_thai)
-        except Exception as err:
-            print(f"[CANH BAO] Khong ghi duoc state cua {user_id}: {err}")
+    bg_image = trang_thai.get("anh_nen") or ANH_NEN_MAC_DINH
 
-        moc_hien_tai = thoi_diem_hien_tai()
-        bang_xep_hang = []
-        for item in nhom_hoc:
-            try:
-                kn = tinh_kha_nang_nho(item, moc_hien_tai)
-            except Exception:
-                kn = 0.0
-            bang_xep_hang.append({
-                "tu": item.get("tu", ""),
-                "kha_nang": kn,
-                "do_ben": item.get("do_ben", 0.5),
-            })
-        bang_xep_hang.sort(key=lambda x: x["kha_nang"])
-
-        da_nho_ids = set(trang_thai.get("da_nho_ids", []))
-        so_lan_on_map = trang_thai.get("so_lan_on_theo_tu", {})
-        danh_sach_da_nho = []
-        for item in danh_sach_tu:
-            tid = item.get("id")
-            if tid in da_nho_ids:
-                ban_ghi = dict(item)
-                ban_ghi["so_lan_on"] = int(so_lan_on_map.get(str(tid), 0))
-                danh_sach_da_nho.append(ban_ghi)
-
-        so_da_nho = len(danh_sach_da_nho)
-        tong_tu = len(danh_sach_tu)
-
-        da_nho_trong_nhom = sum(
-            1 for item in nhom_hoc if item.get("id") in da_nho_ids
-        )
-        da_hoc_het_chu_de = len(nhom_hoc) > 0 and da_nho_trong_nhom >= len(nhom_hoc)
-
-        thong_bao = trang_thai.pop("thong_bao", "")
-        if thong_bao:
-            try:
-                ghi_json(tep_state, trang_thai)
-            except Exception:
-                pass
-
-        html = render_template_string(
+    resp = make_response(
+        render_template_string(
             GIAO_DIEN,
-            tu=tu,
+            user_id=user_id,
+            danh_sach_tu=danh_sach_tu,
+            danh_sach_tu_loc=danh_sach_tu_loc,
+            ds_chu_de=ds_chu_de,
+            chu_de_dang_chon=chu_de_dang_chon,
+            tu_hien_tai=tu_hien_tai,
+            trang_thai=trang_thai,
+            thong_ke=thong_ke,
             kha_nang=kha_nang,
             chu_ky=chu_ky,
-            so_da_nho=so_da_nho,
-            tong_tu=tong_tu,
-            so_cau_test=len(tu_theo_chu_de),
-            danh_sach_chu_de=danh_sach_chu_de,
-            chu_de_dang_chon=chu_de_dang_chon,
-            che_do_1_tu=bool(trang_thai.get("che_do_1_tu", False)),
-            danh_sach_da_nho=danh_sach_da_nho,
             da_hoc_het_chu_de=da_hoc_het_chu_de,
             bang_xep_hang=bang_xep_hang,
-            hinh_nen=trang_thai.get("hinh_nen", ""),
-            danh_sach_test_json=json.dumps(tu_theo_chu_de, ensure_ascii=False),
-            thong_bao=thong_bao,
+            ngan_hang_dap_an=ngan_hang_dap_an,
+            bg_image=bg_image,
         )
-        return _gan_cookie_user(make_response(html), user_id)
-    except Exception as err:
-        print(f"[LOI TRANG CHU] {err}")
-        danh_sach_tu, trang_thai = _tai_tu_va_trang_thai(user_id)
-        if danh_sach_tu:
-            ds_cd = _lay_danh_sach_chu_de(danh_sach_tu)
-            cd_hien_tai = _chuan_khop_chu_de(
-                trang_thai.get("chu_de_dang_chon", "Tất cả"), ds_cd
-            )
-            tu_theo_cd = _loc_tu_theo_chu_de(danh_sach_tu, cd_hien_tai)
-            tu_du_phong = _lay_tu_theo_id_hoac_mac_dinh(
-                tu_theo_cd or danh_sach_tu, trang_thai
-            )
-            da_nho_ids = set(trang_thai.get("da_nho_ids", []))
-            danh_sach_da_nho = [
-                item for item in danh_sach_tu if item.get("id") in da_nho_ids
-            ]
-            html = render_template_string(
-                GIAO_DIEN,
-                tu=tu_du_phong,
-                kha_nang=0.5,
-                chu_ky=1,
-                so_da_nho=len(danh_sach_da_nho),
-                tong_tu=len(danh_sach_tu),
-                so_cau_test=len(tu_theo_cd),
-                danh_sach_chu_de=ds_cd,
-                chu_de_dang_chon=cd_hien_tai,
-                che_do_1_tu=bool(trang_thai.get("che_do_1_tu", False)),
-                danh_sach_da_nho=danh_sach_da_nho,
-                da_hoc_het_chu_de=False,
-                bang_xep_hang=[],
-                hinh_nen=trang_thai.get("hinh_nen", ""),
-                danh_sach_test_json=json.dumps(tu_theo_cd, ensure_ascii=False),
-                thong_bao="",
-            )
-            return _gan_cookie_user(make_response(html), user_id)
-        return _gan_cookie_user(make_response("Lỗi hiển thị dữ liệu từ vựng", 500), user_id)
+    )
+    if not request.cookies.get("vocab_user_id"):
+        resp.set_cookie("vocab_user_id", user_id, max_age=60 * 60 * 24 * 365, samesite="Lax")
+    return resp
 
 
 @app.route("/chon-chu-de", methods=["POST"])
 def chon_chu_de():
-    user_id, _ = _lay_hoac_tao_user_id()
-    tep_state = _tep_trang_thai_cua_user(user_id)
-    try:
-        danh_sach_tu, trang_thai = _tai_tu_va_trang_thai(user_id)
-        ds_cd = _lay_danh_sach_chu_de(danh_sach_tu)
-        chu_de_moi = _chuan_khop_chu_de(
-            request.form.get("chu_de", "Tất cả"),
-            ds_cd,
-        )
-        trang_thai["chu_de_dang_chon"] = chu_de_moi
-        tu_theo_chu_de = _loc_tu_theo_chu_de(danh_sach_tu, chu_de_moi)
-        if tu_theo_chu_de and "id" in tu_theo_chu_de[0]:
-            trang_thai["tu_hien_tai_id"] = tu_theo_chu_de[0]["id"]
-        ghi_json(tep_state, trang_thai)
-    except Exception as err:
-        print(f"[LOI CHON CHU DE] {err}")
-    return _gan_cookie_user(make_response(redirect(url_for("trang_chu"))), user_id)
+    user_id = request.cookies.get("vocab_user_id", "default")
+    danh_sach_tu = _tai_va_chuan_hoa_du_lieu()
+    trang_thai = _doc_trang_thai_nguoi_dung(user_id)
 
+    chu_de = (request.form.get("chu_de") or "ALL").strip()
+    ds_chu_de = lay_danh_sach_chu_de(danh_sach_tu)
+    if chu_de != "ALL" and chu_de not in ds_chu_de:
+        chu_de = "ALL"
 
-@app.route("/doi-che-do-1-tu", methods=["POST"])
-def doi_che_do_1_tu():
-    user_id, _ = _lay_hoac_tao_user_id()
-    tep_state = _tep_trang_thai_cua_user(user_id)
-    try:
-        _, trang_thai = _tai_tu_va_trang_thai(user_id)
-        trang_thai["che_do_1_tu"] = not bool(trang_thai.get("che_do_1_tu", False))
-        ghi_json(tep_state, trang_thai)
-    except Exception as err:
-        print(f"[LOI DOI CHE DO 1 TU] {err}")
-    return _gan_cookie_user(make_response(redirect(url_for("trang_chu"))), user_id)
+    trang_thai["chu_de_dang_chon"] = chu_de
+    tu_moi_loc = lay_tu_trong_chu_de(danh_sach_tu, chu_de)
+    trang_thai["tu_hien_tai_id"] = tu_moi_loc[0]["id"] if tu_moi_loc else None
+
+    _ghi_trang_thai_nguoi_dung(user_id, trang_thai)
+    return redirect("/")
 
 
 @app.route("/thao-tac", methods=["POST"])
 def thao_tac():
-    user_id, _ = _lay_hoac_tao_user_id()
-    tep_state = _tep_trang_thai_cua_user(user_id)
+    user_id = request.cookies.get("vocab_user_id", "default")
+    danh_sach_tu = _tai_va_chuan_hoa_du_lieu()
+    trang_thai = _doc_trang_thai_nguoi_dung(user_id)
+
+    ket_qua = (request.form.get("ket_qua") or "").strip()
+    chu_de_dang_chon = (request.form.get("chu_de") or trang_thai.get("chu_de_dang_chon") or "ALL").strip()
     try:
-        danh_sach_tu, trang_thai = _tai_tu_va_trang_thai(user_id)
-        if danh_sach_tu:
-            giu_che_do_1_tu = bool(trang_thai.get("che_do_1_tu", False))
-            chu_de_dang_chon = trang_thai.get("chu_de_dang_chon", "Tất cả")
-            tu_theo_chu_de = _loc_tu_theo_chu_de(danh_sach_tu, chu_de_dang_chon)
-            nhom_hoc = tu_theo_chu_de if tu_theo_chu_de else danh_sach_tu
+        word_id = int(request.form.get("word_id"))
+    except (TypeError, ValueError):
+        word_id = trang_thai.get("tu_hien_tai_id")
 
-            tu_truoc = _lay_tu_theo_id_hoac_mac_dinh(nhom_hoc, trang_thai)
-            id_truoc = tu_truoc.get("id")
-            if id_truoc is not None:
-                trang_thai["tu_hien_tai_id"] = id_truoc
+    da_nho = ket_qua == "da_nho"
+    if word_id is not None:
+        trang_thai["tu_hien_tai_id"] = word_id
+    trang_thai["chu_de_dang_chon"] = chu_de_dang_chon
 
-            try:
-                lay_tu_hien_tai(nhom_hoc, trang_thai)
-            except Exception as err:
-                print(f"[CANH BAO lay_tu_hien_tai] {err}")
+    cap_nhat_sau_thao_tac(danh_sach_tu, trang_thai, da_nho)
 
-            ket_qua = request.form.get("ket_qua", "chua_nho")
-            da_nho = ket_qua == "da_nho"
+    if not da_nho and word_id is not None and lay_tu_theo_id(danh_sach_tu, word_id) is not None:
+        trang_thai["tu_hien_tai_id"] = word_id
 
-            try:
-                cap_nhat_sau_thao_tac(danh_sach_tu, trang_thai, da_nho)
-            except Exception as err:
-                print(f"[CANH BAO cap_nhat_sau_thao_tac] {err}")
-
-            trang_thai["chu_de_dang_chon"] = chu_de_dang_chon
-            if id_truoc is not None:
-                trang_thai["tu_hien_tai_id"] = id_truoc
-
-            da_nho_ids = trang_thai.get("da_nho_ids", [])
-            so_lan_on_map = trang_thai.get("so_lan_on_theo_tu", {})
-
-            if da_nho:
-                if id_truoc is not None:
-                    key_id = str(id_truoc)
-                    so_lan_on_map[key_id] = int(so_lan_on_map.get(key_id, 0)) + 1
-                    if id_truoc not in da_nho_ids:
-                        da_nho_ids.append(id_truoc)
-                trang_thai["so_lan_on_theo_tu"] = so_lan_on_map
-                trang_thai["da_nho_ids"] = da_nho_ids
-                _chuyen_tu_ke_tiep(nhom_hoc, trang_thai)
-            else:
-                trang_thai["da_nho_ids"] = da_nho_ids
-                if id_truoc is not None:
-                    trang_thai["tu_hien_tai_id"] = id_truoc
-
-            trang_thai["che_do_1_tu"] = giu_che_do_1_tu
-
-            try:
-                ghi_json(tep_state, trang_thai)
-            except Exception as err:
-                print(f"[CANH BAO ghi_json] {err}")
-    except Exception as err:
-        print(f"[LOI THAO TAC] {err}")
-    return _gan_cookie_user(make_response(redirect(url_for("trang_chu"))), user_id)
+    trang_thai["chu_de_dang_chon"] = chu_de_dang_chon
+    luu_du_lieu(DUONG_DAN_DU_LIEU, danh_sach_tu)
+    _ghi_trang_thai_nguoi_dung(user_id, trang_thai)
+    return redirect("/")
 
 
 @app.route("/them-tu", methods=["POST"])
-def them_tu_moi():
-    user_id, _ = _lay_hoac_tao_user_id()
-    tep_state = _tep_trang_thai_cua_user(user_id)
-    try:
-        danh_sach_tu, trang_thai = _tai_tu_va_trang_thai(user_id)
-        tu = _lam_sach_tu_chuoi(request.form.get("tu", "").strip())
-        nghia = _lam_sach_nghia_chuoi(request.form.get("nghia", "").strip())
-        chu_de = request.form.get("chu_de", "").strip() or "Du lịch"
-        phien_am = request.form.get("phien_am", "").strip() or ""
-        vi_du = _lam_sach_vi_du_chuoi(
-            request.form.get("vi_du", "").strip()
-            or f"I used the phrase '{tu}' during my trip."
-        )
+def them_tu():
+    user_id = request.cookies.get("vocab_user_id", "default")
+    danh_sach_tu = _tai_va_chuan_hoa_du_lieu()
+    trang_thai = _doc_trang_thai_nguoi_dung(user_id)
 
-        if tu and nghia:
-            max_id = max(
-                [
-                    int(item.get("id", 0))
-                    for item in danh_sach_tu
-                    if str(item.get("id", "")).isdigit()
-                ]
-                + [0]
-            )
-            tu_moi = {
-                "id": max_id + 1,
-                "chu_de": chu_de,
-                "tu": tu,
-                "phien_am": phien_am,
-                "nghia": nghia,
-                "vi_du": vi_du,
-                "do_ben": 0.5,
-                "so_lan_on": 0,
-            }
-            danh_sach_tu.append(tu_moi)
-            trang_thai["chu_de_dang_chon"] = chu_de
-            trang_thai["tu_hien_tai_id"] = tu_moi["id"]
-            trang_thai["thong_bao"] = (
-                f"Đã thêm từ '{tu}' ({nghia}) vào chủ đề '{chu_de}'."
-            )
-            ghi_json(TEP_TU_VUNG, danh_sach_tu)
-            ghi_json(tep_state, trang_thai)
-    except Exception as err:
-        print(f"[LOI THEM TU] {err}")
-    return _gan_cookie_user(make_response(redirect(url_for("trang_chu"))), user_id)
+    word = _lam_sach_tu_chuoi(request.form.get("word", ""))
+    meaning = _lam_sach_nghia_chuoi(request.form.get("meaning", ""))
+    topic = (request.form.get("topic") or "").strip() or "General"
+    example = _lam_sach_vi_du_chuoi(request.form.get("example", ""))
+    example_vi = _lam_sach_nghia_chuoi(request.form.get("example_vi", ""))
+
+    if word and meaning:
+        tu_moi = tao_tu_moi(
+            danh_sach_tu,
+            word=word,
+            meaning=meaning,
+            topic=topic,
+            example=example,
+            example_vi=example_vi,
+        )
+        if isinstance(tu_moi, dict) and "id" in tu_moi:
+            danh_sach_tu = _chuan_hoa_du_lieu_tu(danh_sach_tu)
+            luu_du_lieu(DUONG_DAN_DU_LIEU, danh_sach_tu)
+            if not trang_thai.get("che_do_gon"):
+                trang_thai["chu_de_dang_chon"] = topic
+                trang_thai["tu_hien_tai_id"] = tu_moi["id"]
+            _ghi_trang_thai_nguoi_dung(user_id, trang_thai)
+
+    return redirect("/")
+
+
+@app.route("/dat-lai-chu-de", methods=["POST"])
+def route_dat_lai_chu_de():
+    user_id = request.cookies.get("vocab_user_id", "default")
+    danh_sach_tu = _tai_va_chuan_hoa_du_lieu()
+    trang_thai = _doc_trang_thai_nguoi_dung(user_id)
+    chu_de = (request.form.get("chu_de") or trang_thai.get("chu_de_dang_chon") or "ALL").strip()
+
+    dat_lai_chu_de(danh_sach_tu, trang_thai, chu_de)
+    luu_du_lieu(DUONG_DAN_DU_LIEU, danh_sach_tu)
+    _ghi_trang_thai_nguoi_dung(user_id, trang_thai)
+    return redirect("/")
+
+
+@app.route("/doi-che-do-gon", methods=["POST"])
+def doi_che_do_gon():
+    user_id = request.cookies.get("vocab_user_id", "default")
+    trang_thai = _doc_trang_thai_nguoi_dung(user_id)
+    trang_thai["che_do_gon"] = not bool(trang_thai.get("che_do_gon"))
+    _ghi_trang_thai_nguoi_dung(user_id, trang_thai)
+    return redirect("/")
 
 
 @app.route("/doi-anh-nen", methods=["POST"])
 def doi_anh_nen():
-    user_id, _ = _lay_hoac_tao_user_id()
-    tep_state = _tep_trang_thai_cua_user(user_id)
-    try:
-        _, trang_thai = _tai_tu_va_trang_thai(user_id)
-        tep = request.files.get("file_anh")
+    user_id = request.cookies.get("vocab_user_id", "default")
+    trang_thai = _doc_trang_thai_nguoi_dung(user_id)
 
-        if tep and tep.filename:
-            phan_mo_rong = os.path.splitext(tep.filename)[1].lower()
-            if phan_mo_rong in {".png", ".jpg", ".jpeg", ".webp", ".gif"}:
-                ten_tep = f"{user_id}_{uuid4().hex[:8]}{phan_mo_rong}"
-                duong_dan_luu = os.path.join(THU_MUC_ANH, ten_tep)
-                tep.save(duong_dan_luu)
-                trang_thai["hinh_nen"] = url_for("static", filename=f"uploads/{ten_tep}")
+    file_anh = request.files.get("bg_file")
+    if _kiem_tra_file_anh_hop_le(file_anh):
+        ten_goc = secure_filename(file_anh.filename)
+        ext = ten_goc.rsplit(".", 1)[1].lower()
+        ma_user = "".join(c for c in user_id if c.isalnum()) or "default"
+        ma_hash = hashlib.md5(f"{ma_user}_{os.urandom(8).hex()}".encode("utf-8")).hexdigest()[:10]
+        ten_luu = f"bg_{ma_user}_{ma_hash}.{ext}"
+        duong_dan_luu = os.path.join(THU_MUC_UPLOAD, ten_luu)
+        try:
+            file_anh.save(duong_dan_luu)
+            _xoa_file_anh_cu(trang_thai.get("anh_nen", ""))
+            trang_thai["anh_nen"] = f"/static/uploads/{ten_luu}"
+            _ghi_trang_thai_nguoi_dung(user_id, trang_thai)
+        except Exception as err:
+            print("Loi luu anh nen:", err)
 
-        ghi_json(tep_state, trang_thai)
-    except Exception as err:
-        print(f"[LOI DOI ANH NEN] {err}")
-    return _gan_cookie_user(make_response(redirect(url_for("trang_chu"))), user_id)
-
-
-@app.route("/xoa-anh-nen", methods=["POST"])
-def xoa_anh_nen():
-    user_id, _ = _lay_hoac_tao_user_id()
-    tep_state = _tep_trang_thai_cua_user(user_id)
-    try:
-        _, trang_thai = _tai_tu_va_trang_thai(user_id)
-        trang_thai["hinh_nen"] = ""
-        ghi_json(tep_state, trang_thai)
-    except Exception as err:
-        print(f"[LOI XOA ANH NEN] {err}")
-    return _gan_cookie_user(make_response(redirect(url_for("trang_chu"))), user_id)
+    return redirect("/")
 
 
-def _lay_hoac_tao_mp3(noi_dung):
-    ma_bam = hashlib.sha256(noi_dung.encode("utf-8")).hexdigest()[:24]
-    tep_mp3 = os.path.join(THU_MUC_AM_THANH, f"{ma_bam}.mp3")
-    if os.path.isfile(tep_mp3) and os.path.getsize(tep_mp3) > 100:
-        return tep_mp3
-
-    try:
-        from gtts import gTTS
-
-        tts = gTTS(text=noi_dung, lang="en", tld="com")
-        tts.save(tep_mp3)
-        if os.path.isfile(tep_mp3) and os.path.getsize(tep_mp3) > 100:
-            return tep_mp3
-    except Exception:
-        pass
-
-    try:
-        query = urllib.parse.urlencode({
-            "ie": "UTF-8",
-            "q": noi_dung,
-            "tl": "en",
-            "client": "tw-ob",
-        })
-        url = f"https://translate.google.com/translate_tts?{query}"
-        req = urllib.request.Request(
-            url,
-            headers={
-                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-                "Referer": "https://translate.google.com/",
-            },
-        )
-        with urllib.request.urlopen(req, timeout=8) as resp:
-            data = resp.read()
-        if data and len(data) > 100:
-            with open(tep_mp3, "wb") as f:
-                f.write(data)
-            return tep_mp3
-    except Exception as err:
-        print(f"[LOI TAO MP3 PHAT AM] {err}")
-
-    return ""
+@app.route("/reset-anh-nen", methods=["POST"])
+def reset_anh_nen():
+    user_id = request.cookies.get("vocab_user_id", "default")
+    trang_thai = _doc_trang_thai_nguoi_dung(user_id)
+    _xoa_file_anh_cu(trang_thai.get("anh_nen", ""))
+    trang_thai["anh_nen"] = ANH_NEN_MAC_DINH
+    _ghi_trang_thai_nguoi_dung(user_id, trang_thai)
+    return redirect("/")
 
 
-@app.route("/phat-am", methods=["GET"])
-def phat_am_route():
-    noi_dung = _lam_sach_tu_chuoi(request.args.get("text", ""))[:300]
-    if not noi_dung:
-        return make_response("", 204)
-    tep_mp3 = _lay_hoac_tao_mp3(noi_dung)
-    if not tep_mp3:
-        return make_response("Không tạo được âm thanh phát âm", 503)
-    with open(tep_mp3, "rb") as f:
-        audio_bytes = f.read()
-    resp = Response(audio_bytes, mimetype="audio/mpeg")
-    resp.headers["Cache-Control"] = "public, max-age=86400"
+@app.route("/doi-nguoi-dung", methods=["POST"])
+def doi_nguoi_dung():
+    nhap_user = (request.form.get("user_id") or "").strip()
+    ma_sach = "".join(c for c in nhap_user if c.isalnum() or c in ("_", "-")).strip("_-")
+    if not ma_sach:
+        ma_sach = "default"
+    ma_sach = ma_sach[:32]
+
+    danh_sach_tu = _tai_va_chuan_hoa_du_lieu()
+    trang_thai = _doc_trang_thai_nguoi_dung(ma_sach)
+    trang_thai = _chuan_hoa_trang_thai(trang_thai, danh_sach_tu)
+    _ghi_trang_thai_nguoi_dung(ma_sach, trang_thai)
+
+    resp = make_response(redirect("/"))
+    resp.set_cookie("vocab_user_id", ma_sach, max_age=60 * 60 * 24 * 365, samesite="Lax")
     return resp
 
 
-@app.route("/trang-thai.json", methods=["GET"])
-def xem_trang_thai_json():
-    user_id, _ = _lay_hoac_tao_user_id()
-    _, trang_thai = _tai_tu_va_trang_thai(user_id)
-    resp = make_response(jsonify(json.loads(json.dumps(trang_thai, default=str))))
-    return _gan_cookie_user(resp, user_id)
+@app.route("/api/tts", methods=["POST"])
+def api_tts():
+    data = request.get_json(silent=True) or {}
+    text = (data.get("text") or "").strip()
+    lang = (data.get("lang") or "en").strip().lower()
+    if not text:
+        return jsonify({"ok": False, "error": "Thiếu nội dung phát âm"}), 400
+    url = _lay_hoac_tao_mp3(text, lang=lang)
+    if not url:
+        return jsonify({"ok": False, "error": "Không tạo được âm thanh"}), 500
+    return jsonify({"ok": True, "url": url})
+
+
+@app.route("/manifest.json")
+def manifest():
+    data = {
+        "name": "Học Từ Vựng Theo Chủ Đề",
+        "short_name": "Vocab Study",
+        "start_url": "/",
+        "display": "standalone",
+        "background_color": "#3B2314",
+        "theme_color": "#3B2314",
+        "icons": [
+            {
+                "src": "/static/icon-192.png",
+                "sizes": "192x192",
+                "type": "image/png",
+            },
+            {
+                "src": "/static/icon-512.png",
+                "sizes": "512x512",
+                "type": "image/png",
+            },
+        ],
+    }
+    return jsonify(data)
 
 
 if __name__ == "__main__":
-    cong = int(os.environ.get("PORT", "5000"))
-    che_do_debug = os.environ.get("FLASK_DEBUG", "0") == "1"
-    app.run(host="0.0.0.0", port=cong, debug=che_do_debug)
+    app.run(host="0.0.0.0", port=5000, debug=True)

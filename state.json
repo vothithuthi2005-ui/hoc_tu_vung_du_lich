@@ -1,5 +1,5 @@
 {
-  "tu_hien_tai_id": 16,
+  "tu_hien_tai_id": 1,
   "lich_su": [
     {
       "tu_id": 1,
@@ -311,5 +311,27 @@
     }
   ],
   "hinh_nen": "/static/uploads/c5e05198b04a4d818cf46368fbdf0ef7.jpeg",
-  "che_do_man_hinh_khoa": true
+  "che_do_man_hinh_khoa": true,
+  "da_nho_ids": [
+    16,
+    17,
+    1,
+    25,
+    8,
+    24,
+    32,
+    40,
+    48,
+    56,
+    64,
+    7,
+    15,
+    6,
+    14,
+    22,
+    5
+  ],
+  "chu_de_dang_chon": "Tất cả",
+  "che_do_1_tu": false,
+  "mo_bai_test": false
 }
