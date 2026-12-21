@@ -1,9 +1,20 @@
-import base64
+import hashlib
 import json
 import os
 import re
+import urllib.parse
+import urllib.request
 from uuid import uuid4
-from flask import Flask, Response, jsonify, make_response, redirect, render_template_string, request, url_for
+from flask import (
+    Flask,
+    Response,
+    jsonify,
+    make_response,
+    redirect,
+    render_template_string,
+    request,
+    url_for,
+)
 from model import (
     cap_nhat_sau_thao_tac,
     chuan_hoa_trang_thai,
@@ -26,49 +37,10 @@ TEP_TU_VUNG = os.path.join(THU_MUC_DU_LIEU, "words_travel.json")
 THU_MUC_ANH = os.path.join("static", "uploads")
 os.makedirs(THU_MUC_ANH, exist_ok=True)
 
+THU_MUC_AM_THANH = os.path.join("static", "audio_cache")
+os.makedirs(THU_MUC_AM_THANH, exist_ok=True)
+
 TEN_COOKIE_USER = "vocab_user_id"
-
-
-SERVICE_WORKER_JS = """
-self.addEventListener("push", function(event) {
-  let payload = {
-    title: "Nhắc học từ vựng du lịch",
-    body: "Đã đến giờ học — vào ôn vài từ vựng nhé!"
-  };
-  if (event.data) {
-    try {
-      const parsed = event.data.json();
-      payload.title = parsed.title || payload.title;
-      payload.body = parsed.body || payload.body;
-    } catch (e) {
-      payload.body = event.data.text() || payload.body;
-    }
-  }
-  event.waitUntil(
-    self.registration.showNotification(payload.title, {
-      body: payload.body,
-      vibrate: [200, 100, 200],
-      tag: "vocab-study-reminder",
-      renotify: true
-    })
-  );
-});
-
-self.addEventListener("notificationclick", function(event) {
-  event.notification.close();
-  event.waitUntil(
-    clients.matchAll({ type: "window", includeUncontrolled: true }).then(function(clientList) {
-      for (let i = 0; i < clientList.length; i++) {
-        const client = clientList[i];
-        if ("focus" in client) return client.focus();
-      }
-      if (clients.openWindow) {
-        return clients.openWindow("/");
-      }
-    })
-  );
-});
-"""
 
 
 GIAO_DIEN = """
@@ -357,15 +329,6 @@ GIAO_DIEN = """
         >{{ cd }}</button>
       {% endfor %}
     </form>
-      <div id="loiNhacHienThi" style="margin-top:2px;">{{ loi_nhac_hoc }}</div>
-      <div id="trangThaiPushHienThi" style="color:#94a3b8; font-size:11px; margin-top:4px;">
-        Đang kiểm tra trạng thái thông báo nền...
-      </div>
-      <div style="margin-top:6px; display:flex; gap:6px; flex-wrap:wrap;">
-        <button type="button" class="nut-phu" style="padding:5px 9px; font-size:11px;" onclick="batThongBaoTrinhDuyet()">Bật thông báo nền</button>
-        <button type="button" class="nut-phu" style="padding:5px 9px; font-size:11px;" onclick="nhacNgayBayGio()">Nhắc thử ngay</button>
-      </div>
-    </div>
 
     {% if thong_bao %}
     <div class="thong-bao">{{ thong_bao }}</div>
@@ -396,41 +359,9 @@ GIAO_DIEN = """
     </form>
 
     <details class="hop-tuy-chinh">
-      <summary>Cài đặt thời gian rảnh & nhắc học</summary>
-      <form method="post" action="{{ url_for('cai_dat_nhac_hoc') }}">
-        <label style="display:block; margin-top:8px; font-size:12px; color:#cbd5e1;">
-          Giờ rảnh / giờ nhắc học mỗi ngày (HH:MM):
-        </label>
-        <input class="truong-nhap" type="time" name="gio_nhac_hoc" value="{{ gio_nhac_hoc }}" required />
-
-        <label style="display:block; margin-top:8px; font-size:12px; color:#cbd5e1;">
-          Lời nhắc của app/web:
-        </label>
-        <input class="truong-nhap" type="text" name="loi_nhac_hoc" value="{{ loi_nhac_hoc }}" placeholder="Đã đến giờ rảnh, vào ôn từ vựng du lịch nhé!" />
-
-        <label style="display:flex; align-items:center; gap:8px; margin-top:8px; font-size:12px; color:#e2e8f0;">
-          <input type="checkbox" name="tu_dong_gio_ranh" value="1" {% if tu_dong_gio_ranh %}checked{% endif %} />
-          Tự động cập nhật giờ rảnh theo thời điểm bạn hay vào học
-        </label>
-
-        <label style="display:flex; align-items:center; gap:8px; margin-top:6px; font-size:12px; color:#e2e8f0;">
-          <input type="checkbox" name="bat_nhac_hoc" value="1" {% if bat_nhac_hoc %}checked{% endif %} />
-          Bật chế độ app/web nhắc học tự động
-        </label>
-
-        <button type="submit" class="nut-luu">Lưu lịch nhắc học</button>
-      </form>
-      {% if lich_su_gio_ranh %}
-      <div style="margin-top:8px; font-size:11px; color:#94a3b8;">
-        Khung giờ bạn hay học gần đây: {{ lich_su_gio_ranh | join(", ") }}
-      </div>
-      {% endif %}
-    </details>
-
-    <details class="hop-tuy-chinh">
       <summary>Ghim ra màn hình chính điện thoại</summary>
       <div style="margin-top:8px; font-size:12px; color:#cbd5e1; line-height:1.5;">
-        <div>• <strong>iPhone (Safari):</strong> bấm biểu tượng <em>Chia sẻ</em> → chọn <em>Thêm vào MH chính</em>, sau đó mở app từ màn hình chính để nhận thông báo khi tắt màn hình.</div>
+        <div>• <strong>iPhone (Safari):</strong> bấm biểu tượng <em>Chia sẻ</em> → chọn <em>Thêm vào MH chính</em>.</div>
         <div>• <strong>Android (Chrome / Cốc Cốc):</strong> bấm dấu <em>⋮</em> → chọn <em>Thêm vào màn hình chính</em>.</div>
         <div style="margin-top:4px; color:#93c5fd;">Tip: Bật <em>Gọn 1 từ (Màn hình chính)</em> ở trên để mở màn hình chính chỉ tập trung đúng 1 từ.</div>
       </div>
@@ -496,91 +427,26 @@ GIAO_DIEN = """
 
   <script>
     const DU_LIEU_TEST_CHU_DE = {{ danh_sach_test_json | safe }};
-    const TU_HIEU_UNG = {{ tu.tu | tojson }};
-    const VAPID_PUBLIC_KEY = {{ vapid_public_key | tojson }};
 
     let cauHoiTest = [];
     let chiSoCau = 0;
     let soCauDung = 0;
-    let swRegistration = null;
-
-    function capNhatDongTrangThaiPush(text) {
-      const el = document.getElementById("trangThaiPushHienThi");
-      if (el) el.innerText = text;
-    }
-
-    function urlBase64ToUint8Array(base64String) {
-      const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
-      const base64 = (base64String + padding).replace(/-/g, "+").replace(/_/g, "/");
-      const rawData = window.atob(base64);
-      const outputArray = new Uint8Array(rawData.length);
-      for (let i = 0; i < rawData.length; ++i) {
-        outputArray[i] = rawData.charCodeAt(i);
-      }
-      return outputArray;
-    }
-
-    async function dangKyServiceWorkerVaPush() {
-      if (!("serviceWorker" in navigator)) {
-        capNhatDongTrangThaiPush("Trình duyệt không hỗ trợ Service Worker đẩy nền.");
-        return false;
-      }
-      try {
-        swRegistration = await navigator.serviceWorker.register("/sw.js", { scope: "/" });
-        await navigator.serviceWorker.ready;
-        if (!("PushManager" in window)) {
-          capNhatDongTrangThaiPush("Trình duyệt chưa hỗ trợ PushManager nền.");
-          return false;
-        }
-        if (Notification.permission !== "granted") {
-          capNhatDongTrangThaiPush("Chưa cấp quyền thông báo — bấm 'Bật thông báo nền'.");
-          return false;
-        }
-        if (!VAPID_PUBLIC_KEY) {
-          capNhatDongTrangThaiPush("Thiếu VAPID public key trên server.");
-          return false;
-        }
-
-        let sub = await swRegistration.pushManager.getSubscription();
-        if (!sub) {
-          sub = await swRegistration.pushManager.subscribe({
-            userVisibleOnly: true,
-            applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY)
-          });
-        }
-        const res = await fetch("/dang-ky-push", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ subscription: sub })
-        });
-        const data = await res.json();
-        if (data && data.ok) {
-          capNhatDongTrangThaiPush("Đã đăng ký đẩy nền với server (không cần mở app tới giờ).");
-          return true;
-        }
-        capNhatDongTrangThaiPush("Đăng ký push chưa thành công — thử bấm 'Bật thông báo nền' lại.");
-        return false;
-      } catch (e) {
-        capNhatDongTrangThaiPush("Lỗi đăng ký push nền (nếu dùng iPhone hãy mở từ Màn hình chính).");
-        return false;
-      }
-    }
 
     function lamSachTuDeDoc(chu) {
       if (!chu) return "";
       return String(chu)
-        .replace(/#\d+/g, "")
-        .replace(/\([^)]*\)/g, "")
-        .replace(/\s+/g, " ")
+        .replace(/#\\d+/g, "")
+        .replace(/\\([^)]*\\)/g, "")
+        .replace(/\\s+/g, " ")
         .trim();
     }
 
     function lamSachViDuDeDoc(chu) {
       if (!chu) return "";
       return String(chu)
-        .replace(/\(Practice card\s*#?\d+\)/gi, "")
-        .replace(/#\d+/g, "")
-        .replace(/\s+/g, " ")
+        .replace(/\\(Practice card\\s*#?\\d+\\)/gi, "")
+        .replace(/#\\d+/g, "")
+        .replace(/\\s+/g, " ")
         .trim();
     }
 
@@ -770,25 +636,6 @@ GIAO_DIEN = """
       chiSoCau += 1;
       hienThiCauHoi();
     }
-        } catch (e) {}
-      }
-    }
-      Notification.requestPermission().then(async (perm) => {
-        if (perm === "granted") {
-          const ok = await dangKyServiceWorkerVaPush();
-          guiThongBaoHeThong(
-            "Nhắc học từ vựng",
-            ok
-              ? `Đã bật thông báo nền! Server sẽ gửi thông báo lúc ${GIO_NHAC_HOC} mà không cần mở app.`
-              : `Đã cấp quyền thông báo lúc ${GIO_NHAC_HOC}. (Trên iPhone hãy mở từ Màn hình chính để nhận push nền).`
-          );
-        } else {
-          alert("Bạn chưa cấp quyền thông báo; hãy bật quyền thông báo trong cài đặt trình duyệt/điện thoại.");
-        }
-      });
-    }
-
-    dangKyServiceWorkerVaPush();
   </script>
 </body>
 </html>
@@ -877,7 +724,11 @@ def _tai_tu_va_trang_thai(user_id):
 
     if chu_de_goc and not (trang_thai.get("chu_de_dang_chon") or "").strip():
         trang_thai["chu_de_dang_chon"] = chu_de_goc
-    elif chu_de_goc and chu_de_goc != "Tất cả" and (trang_thai.get("chu_de_dang_chon") or "").strip() in ("", "Tất cả"):
+    elif (
+        chu_de_goc
+        and chu_de_goc != "Tất cả"
+        and (trang_thai.get("chu_de_dang_chon") or "").strip() in ("", "Tất cả")
+    ):
         trang_thai["chu_de_dang_chon"] = chu_de_goc
 
     da_nho_ids = []
@@ -921,11 +772,11 @@ def _loc_tu_theo_chu_de(danh_sach_tu, chu_de_dang_chon):
     cd_chuan = (chu_de_dang_chon or "").strip()
     if not cd_chuan or cd_chuan.lower() == "tất cả":
         return danh_sach_tu[:1000]
-    ket_qua = [
-        item for item in danh_sach_tu
+    return [
+        item
+        for item in danh_sach_tu
         if (item.get("chu_de") or "").strip().lower() == cd_chuan.lower()
     ]
-    return ket_qua
 
 
 def _lay_tu_theo_id_hoac_mac_dinh(danh_sach_tu, trang_thai):
@@ -949,13 +800,6 @@ def _chuyen_tu_ke_tiep(danh_sach_tu, trang_thai):
     else:
         idx = 0
     trang_thai["tu_hien_tai_id"] = ids[idx]
-
-
-@app.route("/sw.js")
-def service_worker():
-    resp = Response(SERVICE_WORKER_JS, mimetype="application/javascript")
-    resp.headers["Service-Worker-Allowed"] = "/"
-    return resp
 
 
 @app.route("/manifest.json")
@@ -1065,11 +909,17 @@ def trang_chu():
         danh_sach_tu, trang_thai = _tai_tu_va_trang_thai(user_id)
         if danh_sach_tu:
             ds_cd = _lay_danh_sach_chu_de(danh_sach_tu)
-            cd_hien_tai = _chuan_khop_chu_de(trang_thai.get("chu_de_dang_chon", "Tất cả"), ds_cd)
+            cd_hien_tai = _chuan_khop_chu_de(
+                trang_thai.get("chu_de_dang_chon", "Tất cả"), ds_cd
+            )
             tu_theo_cd = _loc_tu_theo_chu_de(danh_sach_tu, cd_hien_tai)
-            tu_du_phong = _lay_tu_theo_id_hoac_mac_dinh(tu_theo_cd or danh_sach_tu, trang_thai)
+            tu_du_phong = _lay_tu_theo_id_hoac_mac_dinh(
+                tu_theo_cd or danh_sach_tu, trang_thai
+            )
             da_nho_ids = set(trang_thai.get("da_nho_ids", []))
-            danh_sach_da_nho = [item for item in danh_sach_tu if item.get("id") in da_nho_ids]
+            danh_sach_da_nho = [
+                item for item in danh_sach_tu if item.get("id") in da_nho_ids
+            ]
             html = render_template_string(
                 GIAO_DIEN,
                 tu=tu_du_phong,
@@ -1199,11 +1049,19 @@ def them_tu_moi():
         chu_de = request.form.get("chu_de", "").strip() or "Du lịch"
         phien_am = request.form.get("phien_am", "").strip() or ""
         vi_du = _lam_sach_vi_du_chuoi(
-            request.form.get("vi_du", "").strip() or f"I used the phrase '{tu}' during my trip."
+            request.form.get("vi_du", "").strip()
+            or f"I used the phrase '{tu}' during my trip."
         )
 
         if tu and nghia:
-            max_id = max([int(item.get("id", 0)) for item in danh_sach_tu if str(item.get("id", "")).isdigit()] + [0])
+            max_id = max(
+                [
+                    int(item.get("id", 0))
+                    for item in danh_sach_tu
+                    if str(item.get("id", "")).isdigit()
+                ]
+                + [0]
+            )
             tu_moi = {
                 "id": max_id + 1,
                 "chu_de": chu_de,
@@ -1217,7 +1075,9 @@ def them_tu_moi():
             danh_sach_tu.append(tu_moi)
             trang_thai["chu_de_dang_chon"] = chu_de
             trang_thai["tu_hien_tai_id"] = tu_moi["id"]
-            trang_thai["thong_bao"] = f"Đã thêm từ '{tu}' ({nghia}) vào chủ đề '{chu_de}'."
+            trang_thai["thong_bao"] = (
+                f"Đã thêm từ '{tu}' ({nghia}) vào chủ đề '{chu_de}'."
+            )
             ghi_json(TEP_TU_VUNG, danh_sach_tu)
             ghi_json(tep_state, trang_thai)
     except Exception as err:
@@ -1260,15 +1120,7 @@ def xoa_anh_nen():
     return _gan_cookie_user(make_response(redirect(url_for("trang_chu"))), user_id)
 
 
-THU_MUC_AM_THANH = os.path.join("static", "audio_cache")
-os.makedirs(THU_MUC_AM_THANH, exist_ok=True)
-
-
 def _lay_hoac_tao_mp3(noi_dung):
-    import hashlib
-    import urllib.parse
-    import urllib.request
-
     ma_bam = hashlib.sha256(noi_dung.encode("utf-8")).hexdigest()[:24]
     tep_mp3 = os.path.join(THU_MUC_AM_THANH, f"{ma_bam}.mp3")
     if os.path.isfile(tep_mp3) and os.path.getsize(tep_mp3) > 100:
@@ -1276,6 +1128,7 @@ def _lay_hoac_tao_mp3(noi_dung):
 
     try:
         from gtts import gTTS
+
         tts = gTTS(text=noi_dung, lang="en", tld="com")
         tts.save(tep_mp3)
         if os.path.isfile(tep_mp3) and os.path.getsize(tep_mp3) > 100:
